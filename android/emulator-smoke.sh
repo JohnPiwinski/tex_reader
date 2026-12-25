@@ -11,12 +11,16 @@ api=34
 image="system-images;android-$api;google_apis;x86_64"
 
 sdk="$ANDROID_HOME"
+# Make avdmanager and the emulator agree on where AVDs live.
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
 avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
 # Answer the licence prompts. (Not `yes |`: with pipefail its broken pipe
 # fails the script.)
 printf 'y\n%.0s' $(seq 1 30) | "$sdkmanager" --install "emulator" "platform-tools" "$image" >/dev/null
 echo no | "$avdmanager" create avd -n smoke -k "$image" -d pixel_6 --force
+"$sdk/emulator/emulator" -list-avds
 
 "$sdk/emulator/emulator" -accel-check || true
 "$sdk/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
@@ -29,7 +33,13 @@ fail() {
     tail -60 /tmp/emulator.log >&2 || true
     exit 1
 }
-timeout 300 "$adb" wait-for-device || fail "emulator never showed up in adb"
+"$adb" start-server >/dev/null
+for i in $(seq 1 60); do
+    kill -0 "$emu_pid" 2>/dev/null || fail "emulator exited"
+    "$adb" devices | grep -q "emulator-.*device$" && break
+    [ "$i" = 60 ] && fail "emulator never showed up in adb"
+    sleep 5
+done
 booted=0
 for _ in $(seq 1 120); do
     kill -0 "$emu_pid" 2>/dev/null || fail "emulator exited"
