@@ -18,14 +18,28 @@ avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
 printf 'y\n%.0s' $(seq 1 30) | "$sdkmanager" --install "emulator" "platform-tools" "$image" >/dev/null
 echo no | "$avdmanager" create avd -n smoke -k "$image" -d pixel_6 --force
 
+"$sdk/emulator/emulator" -accel-check || true
 "$sdk/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
-    -no-snapshot -camera-back none >/tmp/emulator.log 2>&1 &
+    -no-snapshot -camera-back none -camera-front none -memory 4096 >/tmp/emulator.log 2>&1 &
+emu_pid=$!
 adb="$sdk/platform-tools/adb"
-"$adb" wait-for-device
+fail() {
+    echo "$1" >&2
+    echo "--- emulator log (last 60 lines) ---" >&2
+    tail -60 /tmp/emulator.log >&2 || true
+    exit 1
+}
+timeout 300 "$adb" wait-for-device || fail "emulator never showed up in adb"
+booted=0
 for _ in $(seq 1 120); do
-    [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+    kill -0 "$emu_pid" 2>/dev/null || fail "emulator exited"
+    if [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+        booted=1
+        break
+    fi
     sleep 5
 done
+[ "$booted" = 1 ] || fail "emulator didn't finish booting in 10 minutes"
 echo "booted: $("$adb" shell getprop ro.build.version.release | tr -d '\r')"
 "$adb" shell input keyevent 82 || true   # dismiss the lock screen
 

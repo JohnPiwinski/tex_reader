@@ -74,6 +74,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Start it in an emulator and take a screenshot
+        timeout-minutes: 25
         run: android/emulator-smoke.sh out/tex-reader.apk out/emulator.png
 
       - uses: actions/upload-artifact@v4
