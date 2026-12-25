@@ -1,0 +1,188 @@
+//! Desktop runner.
+//!
+//!   tex-reader [file.md]                 open a window (winit)
+//!   tex-reader --headless OUT [file.md]  no window: drive the real UI with
+//!                                        scripted input and save screenshots
+//!
+//! Desktop controls: drag or wheel to scroll, Ctrl+wheel / + / - / 0 to zoom,
+//! click text or an equation to see what an AI would get. Trackpad pinch
+//! works where winit reports it.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use reader_app::{AppWindow, Reader, SAMPLE, connect, tick_ui};
+use slint::ComponentHandle;
+
+fn load(path: Option<&String>) -> (String, String) {
+    match path {
+        Some(p) => {
+            let text = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("can't read {p}: {e}"));
+            let title = std::path::Path::new(p)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (text, title)
+        }
+        None => (SAMPLE.to_string(), "Homology and exact sequences".into()),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--headless") {
+        let out = args.get(1).cloned().unwrap_or_else(|| "screenshots".into());
+        let (text, title) = load(args.get(2));
+        headless::run(&out, text, &title);
+        return;
+    }
+    let (text, title) = load(args.first());
+    reader_app::run(text, &title).expect("run app");
+}
+
+mod headless {
+    use super::*;
+    use slint::platform::software_renderer::{
+        MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
+    };
+    use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+    use slint::{LogicalPosition, PhysicalSize};
+
+    struct Headless(Rc<MinimalSoftwareWindow>);
+
+    impl Platform for Headless {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    // A phone-sized window: 412 x 892 logical px at 2.625x (a common
+    // Android density), i.e. 1081 x 2341 physical.
+    const W: u32 = 1081;
+    const H: u32 = 2341;
+    const SCALE: f32 = 2.625;
+
+    pub fn run(out: &str, text: String, title: &str) {
+        std::fs::create_dir_all(out).unwrap();
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+        window.dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: SCALE,
+        });
+        window.set_size(PhysicalSize::new(W, H));
+
+        let ui = AppWindow::new().unwrap();
+        ui.set_doc_title(title.into());
+        ui.show().unwrap();
+        // Lay the window out once so the page area has a size.
+        render(&window);
+        let reader = Rc::new(RefCell::new(Reader::new(
+            text,
+            (ui.get_page_width(), ui.get_page_height()),
+            SCALE,
+        )));
+        let _timer = connect(&ui, reader.clone());
+        let frame = |name: &str| {
+            for _ in 0..3 {
+                tick_ui(&ui, &reader, 0.016);
+            }
+            let img = render(&window);
+            let path = format!("{out}/{name}.png");
+            img.save_png(&path).unwrap();
+            println!(
+                "{path}: zoom {:.0}%, {}",
+                reader.borrow().zoom * 100.0,
+                ui.get_status_text()
+            );
+        };
+
+        frame("1-open-100");
+
+        // Pinch out to 180% around the middle of the page, as Slint's
+        // gesture handler would report it.
+        let cy = ui.get_page_height() / 2.0;
+        ui.invoke_pinch_started(200.0, cy);
+        for k in 1..=16 {
+            ui.invoke_pinch_updated(1.0 + 0.05 * k as f32, 200.0, cy);
+            tick_ui(&ui, &reader, 0.016);
+        }
+        ui.invoke_pinch_ended();
+        frame("2-pinched-180");
+
+        // Scroll down a bit with a drag, through real pointer events.
+        let toolbar = 48.0;
+        let press = |x: f32, y: f32| {
+            window.dispatch_event(WindowEvent::PointerPressed {
+                position: LogicalPosition::new(x, y),
+                button: PointerEventButton::Left,
+            });
+        };
+        let release = |x: f32, y: f32| {
+            window.dispatch_event(WindowEvent::PointerReleased {
+                position: LogicalPosition::new(x, y),
+                button: PointerEventButton::Left,
+            });
+        };
+        let mv = |x: f32, y: f32| {
+            window.dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(x, y),
+            });
+        };
+        press(200.0, 700.0);
+        for k in 0..20 {
+            mv(200.0, 700.0 - 30.0 * k as f32);
+        }
+        release(200.0, 130.0);
+        reader.borrow_mut().pointer_down(0.0, 0.0); // stop any fling
+        reader.borrow_mut().pointer_up(-1.0, -1.0);
+        frame("3-scrolled");
+
+        // Zoom back out with the toolbar button path and tap a display
+        // equation: find one on screen and click its centre.
+        ui.invoke_zoom_step(0.0);
+        let target = {
+            let r = reader.borrow();
+            let d = &r.doc;
+            (0..d.blocks.len()).find(|&i| {
+                matches!(
+                    d.blocks[i].kind,
+                    reader_core::markdown::BlockKind::DisplayMath(_)
+                ) && d.top_of(i) > r.scroll
+            })
+        };
+        if let Some(i) = target {
+            let (x, y) = {
+                let mut r = reader.borrow_mut();
+                r.scroll = (r.doc.top_of(i) - 120.0).max(0.0);
+                let (ox, oy) = r.doc.content_origin(i);
+                let w = r.doc.width;
+                (
+                    (ox + w / 2.0 - 40.0) * r.zoom,
+                    (oy + 6.0 - r.scroll) * r.zoom,
+                )
+            };
+            tick_ui(&ui, &reader, 0.016);
+            press(x, y + toolbar);
+            release(x, y + toolbar);
+        }
+        frame("4-tapped-equation");
+        println!(
+            "panel open: {}, context:\n{}",
+            ui.get_panel_open(),
+            ui.get_context_text()
+        );
+    }
+
+    fn render(window: &MinimalSoftwareWindow) -> tiny_skia::Pixmap {
+        let mut buf = vec![PremultipliedRgbaColor::default(); (W * H) as usize];
+        window.request_redraw();
+        window.draw_if_needed(|r| {
+            r.render(&mut buf, W as usize);
+        });
+        let mut pix = tiny_skia::Pixmap::new(W, H).unwrap();
+        for (dst, src) in pix.data_mut().chunks_exact_mut(4).zip(&buf) {
+            dst.copy_from_slice(&[src.red, src.green, src.blue, src.alpha]);
+        }
+        pix
+    }
+}

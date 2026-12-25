@@ -1,0 +1,181 @@
+// App chrome around the reading view. The page itself is drawn in Rust
+// (reader-core) and shown here as an image; every touch on it goes back to
+// Rust, which hit-tests its own layout.
+import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "TeX Reader";
+    preferred-width: 412px;
+    preferred-height: 860px;
+    background: #fbfaf7;
+
+    // Drawn page (physical pixels) and status.
+    in property <image> page;
+    in property <string> doc-title: "Reader";
+    in property <string> zoom-text: "100%";
+    in property <string> status-text;
+    // AI hand-off panel.
+    in-out property <bool> panel-open: false;
+    in property <string> context-text;
+    in property <string> panel-note;
+
+    // Size of the page area, read by Rust on every tick.
+    out property <length> page-width: page-area.width;
+    out property <length> page-height: page-area.height;
+
+    callback pointer-down(length, length);
+    callback pointer-move(length, length);
+    callback pointer-up(length, length);
+    callback wheel(length, length, length, bool) -> bool; // dx, dy, pointer y, control held
+    callback pinch-started(length, length);
+    callback pinch-updated(float, length, length);
+    callback pinch-ended();
+    callback zoom-step(float);
+    callback send-to-ai();
+
+    public function copy-context() {
+        ctx.select-all();
+        ctx.copy();
+        ctx.clear-selection();
+    }
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == "+" || event.text == "=") { root.zoom-step(1.1); return accept; }
+            if (event.text == "-") { root.zoom-step(1 / 1.1); return accept; }
+            if (event.text == "0") { root.zoom-step(0); return accept; }
+            if (event.text == Key.PageDown || event.text == " ") { root.wheel(0, - root.page-height * 0.9, 0, false); return accept; }
+            if (event.text == Key.PageUp) { root.wheel(0, root.page-height * 0.9, 0, false); return accept; }
+            if (event.text == Key.DownArrow) { root.wheel(0, -40px, 0, false); return accept; }
+            if (event.text == Key.UpArrow) { root.wheel(0, 40px, 0, false); return accept; }
+            if (event.text == Key.Escape) { root.panel-open = false; return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            // Toolbar
+            Rectangle {
+                height: 48px;
+                background: #f1efe9;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 6px;
+                    spacing: 4px;
+                    Text {
+                        text: root.doc-title;
+                        vertical-alignment: center;
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: #1c1c1e;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Button { text: "−"; width: 44px; clicked => { root.zoom-step(1 / 1.15); } }
+                    Text {
+                        text: root.zoom-text;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        width: 52px;
+                        color: #3a3a3c;
+                    }
+                    Button { text: "+"; width: 44px; clicked => { root.zoom-step(1.15); } }
+                }
+            }
+
+            page-area := Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+                Image {
+                    source: root.page;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: fill;
+                }
+                gesture := ScaleRotateGestureHandler {
+                    started => { root.pinch-started(self.center.x, self.center.y); }
+                    updated => { root.pinch-updated(self.scale, self.center.x, self.center.y); }
+                    ended => { root.pinch-ended(); }
+                    cancelled => { root.pinch-ended(); }
+                    touch := TouchArea {
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                root.pointer-down(self.mouse-x, self.mouse-y);
+                            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                                root.pointer-up(self.mouse-x, self.mouse-y);
+                            } else if (e.kind == PointerEventKind.cancel) {
+                                root.pointer-up(-1px, -1px);
+                            }
+                        }
+                        moved => { root.pointer-move(self.mouse-x, self.mouse-y); }
+                        scroll-event(e) => {
+                            if (root.wheel(e.delta-x, e.delta-y, self.mouse-y, e.modifiers.control)) { return accept; }
+                            reject
+                        }
+                    }
+                }
+            }
+
+            // AI hand-off panel: what a tap would send.
+            Rectangle {
+                visible: root.panel-open;
+                height: root.panel-open ? 260px : 0px;
+                background: #ffffff;
+                border-width: 1px;
+                border-color: #dcdad4;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Context for the AI";
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Button { text: "Copy"; clicked => { root.copy-context(); } }
+                        Button { text: "Send"; clicked => { root.send-to-ai(); } }
+                        Button { text: "✕"; width: 40px; clicked => { root.panel-open = false; } }
+                    }
+                    Rectangle {
+                        background: #f6f5f1;
+                        border-radius: 4px;
+                        vertical-stretch: 1;
+                        clip: true;
+                        ctx := TextInput {
+                            x: 6px; y: 6px;
+                            width: parent.width - 12px;
+                            height: parent.height - 12px;
+                            text: root.context-text;
+                            read-only: true;
+                            wrap: word-wrap;
+                            single-line: false;
+                            font-size: 13px;
+                            color: #1c1c1e;
+                        }
+                    }
+                    if root.panel-note != "": Text {
+                        text: root.panel-note;
+                        font-size: 12px;
+                        color: #55555a;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 22px;
+                background: #f1efe9;
+                Text {
+                    x: 10px;
+                    text: root.status-text;
+                    font-size: 11px;
+                    color: #55555a;
+                    vertical-alignment: center;
+                    height: parent.height;
+                }
+            }
+        }
+    }
+}
