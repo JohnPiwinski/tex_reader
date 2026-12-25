@@ -1,18 +1,19 @@
 # TeX Reader
 
-A prototype reader for Markdown with LaTeX math, written entirely in Rust, aimed at Android. Text reflows like a web page. Pinch to zoom makes the text bigger and re-wraps it to the screen, the way Ctrl +/- does on a MathJax page. Tapping a paragraph or an equation gives you its source (the paragraph's Markdown, or the equation's LaTeX) as text, ready to hand to an AI.
+A prototype reader for Markdown with LaTeX math, written entirely in Rust, for Android and iOS. Text reflows like a web page. Pinch to zoom makes the text bigger and re-wraps it to the screen, the way Ctrl +/- does on a MathJax page. Tapping a paragraph or an equation gives you its source (the paragraph's Markdown, or the equation's LaTeX) as text, ready to hand to an AI.
 
-There is no Kotlin or Java in this repository. The Android entry point is a Rust `android_main` (NativeActivity).
+There is no Kotlin, Java, Swift or Objective-C in this repository. The Android entry point is a Rust `android_main` (NativeActivity); on iOS the app is a plain Rust `main` running Slint on UIKit.
 
-| Open at 100% | Pinched to 180% | Tapped an equation |
-|---|---|---|
-| ![](docs/screenshots/1-open-100.png) | ![](docs/screenshots/2-pinched-180.png) | ![](docs/screenshots/4-tapped-equation.png) |
+| Open at 100% | Pinched to 180% | Tapped an equation | Dark mode |
+|---|---|---|---|
+| ![](docs/screenshots/1-open-100.png) | ![](docs/screenshots/2-pinched-180.png) | ![](docs/screenshots/4-tapped-equation.png) | ![](docs/screenshots/5-dark.png) |
 
 These are screenshots of the real Slint UI at phone size (412 × 892 logical px at 2.625×), produced by `tex-reader --headless`. The pinch was fed through the app's gesture callbacks; the drag and the tap went through Slint's own pointer events.
 
 ## Status
 
 - **Works on desktop** (Linux tested), headless and windowed.
+- **iOS: builds and starts in the simulator**, on GitHub's macOS machines (see [iOS](#ios)). The workflow checks that the app is still running after 20 seconds and that its screenshot shows a page of text. A real iPhone needs the app signed first.
 - **Android: not built yet.** The code has an Android entry point and `cargo apk` metadata, and the layout core type-checks for `aarch64-linux-android`. But no APK was built, because the machine this was written on can't reach Google's download server for the Android SDK and NDK. See [Building for Android](#building-for-android).
 - The AI hand-off is a stub. The panel shows the exact text that would be sent, with Copy and Send buttons. Send doesn't call anything.
 
@@ -58,13 +59,16 @@ crates/reader-core   the reading view: no UI toolkit, no platform code
   src/prelude.typ    Typst definitions for the helpers MiTeX's output calls
   src/layout.rs      Parley paragraphs, zoom/re-break, hit testing
   src/render.rs      tiny-skia drawing of the visible part
+  src/theme.rs       light and dark colours
   examples/bench.rs  the timings above
   examples/mitex_aliases.rs   finds LaTeX commands the prelude doesn't define
   examples/eqsheet.rs         renders a list of equations to one PNG
 crates/reader-app    the Slint app (Android + desktop)
   ui/app.slint       toolbar, page area, AI context panel
   src/lib.rs         gestures, zoom anchoring, android_main
-  src/main.rs        desktop runner and --headless screenshot mode
+  src/main.rs        desktop and iOS entry point, --headless screenshot mode
+ios/                 .app bundling, simulator smoke test (used by the workflow)
+.github/workflows/ios.yml   iOS build on GitHub's macOS machines
 samples/chapter.md   a homology chapter with ~120 equations
 ```
 
@@ -74,7 +78,7 @@ samples/chapter.md   a homology chapter with ~120 equations
 cargo run --release -p reader-app -- samples/chapter.md
 ```
 
-Drag or use the wheel to scroll. Ctrl+wheel, the + and − buttons, or the `+`, `-` and `0` keys zoom. Click a word or an equation to open the panel with its source. Trackpad pinch works where winit reports it.
+Drag or use the wheel to scroll. Ctrl+wheel, the + and − buttons, or the `+`, `-` and `0` keys zoom. The ☾/☀ button or the `d` key switches dark mode, which starts from the system setting. Click a word or an equation to open the panel with its source. Trackpad pinch works where winit reports it.
 
 Without a display:
 
@@ -82,7 +86,7 @@ Without a display:
 cargo run --release -p reader-app -- --headless out_dir [file.md]
 ```
 
-Tests: `cargo test --release --workspace` (12 tests: Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
+Tests: `cargo test --release --workspace` (13 tests: dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
 
 ## Building for Android
 
@@ -94,6 +98,24 @@ This is the intended route. It is **untested**, because the toolchain couldn't b
 4. `cd crates/reader-app && cargo apk build --release`, then `cargo apk run --release` with a phone connected.
 
 The app opens the bundled sample chapter, since there's no file picker yet.
+
+## iOS
+
+Every push runs [`.github/workflows/ios.yml`](.github/workflows/ios.yml) on a GitHub-hosted Mac (free for public repositories). It:
+
+1. runs the tests on macOS,
+2. builds `tex-reader` for the Apple-silicon simulator and wraps it in `TeXReader.app` (`ios/build.sh sim`),
+3. starts it in a fresh iPhone simulator, checks it's still running after 20 seconds, and checks the screenshot looks like a page of text (`ios/simulator-smoke.sh`),
+4. builds an unsigned device app and `TeXReader-unsigned.ipa` (`ios/build.sh device`),
+5. uploads the simulator app, the .ipa and the screenshot as the run's `tex-reader-ios` artifact.
+
+On iOS, Slint's winit backend draws with Skia on Metal; nothing iOS-specific is in our code. No Xcode project is needed: `ios/build.sh` puts the binary and an `Info.plist` into an `.app` folder.
+
+**Putting it on a real iPhone** needs Apple's signing, which can't happen in CI without your Apple account:
+
+- With a Mac: `ios/build.sh device`, then sign the app with your Apple ID's development certificate and a provisioning profile that includes your phone (Xcode creates both when you sign in under Settings → Accounts), and install it with Xcode's Devices window. Set `BUNDLE_ID` to an identifier of your own first.
+- Without a Mac: tools such as AltStore or Sideloadly re-sign an `.ipa` with a free Apple ID from Windows or Linux and install it over USB. With a free Apple ID the app stops opening after 7 days and has to be re-signed. A paid developer account ($99 a year) gives one-year signatures and TestFlight.
+- With the Apple ID's certificate stored as GitHub secrets, the workflow could sign the device build too. That isn't set up, so the repository holds no Apple credentials.
 
 ## Notes on Rust for Android, from building this
 
@@ -113,13 +135,18 @@ An equation that fails, in MiTeX or in Typst, is shown as red LaTeX source in pl
 
 Known gaps: `\(...\)` and `\[...\]` delimiters aren't recognised yet (only `$` and `$$`). `\tag` and numbering are ignored. A display equation wider than the screen is shrunk to fit rather than scrolled sideways.
 
+## Notes on Rust for iOS
+
+- It took no platform code. Slint's winit backend already handles UIKit, the on-screen keyboard and scene lifecycle on iOS, and `skia-bindings` downloads a prebuilt Skia for the iOS targets.
+- There's no `cargo` command for the `.app` bundle or signing, so `ios/build.sh` does the bundling by hand. Signing stays with Apple's tools.
+- `reader-core` also type-checks for `aarch64-apple-ios` and `aarch64-apple-ios-sim` on Linux, with a clang wrapper for `psm` and an empty `SDKROOT`. Linking needs Apple's SDK, which only ships with Xcode on macOS.
+
 ## Not done yet
 
 - Text selection (a tap gives a word and its paragraph, not a range).
 - GPU drawing.
 - A file picker and a real AI call.
-- Dark mode.
-- Testing on a phone.
+- Testing on a real phone (iOS has only run in the simulator; Android hasn't been built).
 
 ## Licences of the parts
 

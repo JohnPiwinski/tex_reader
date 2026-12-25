@@ -30,3 +30,7 @@ case "$running" in
     -*) echo "app exited" >&2; exit 1 ;;
 esac
 echo "app is running; screenshot in $shot"
+
+# And it drew a page: mostly light background with dark text on it.
+sips -s format bmp "$shot" --out "${shot%.png}.bmp" >/dev/null
+python3 "$(dirname "$0")/check-screenshot.py" "${shot%.png}.bmp"
