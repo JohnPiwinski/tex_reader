@@ -8,13 +8,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use reader_core::layout::PAGE_PADDING;
-use reader_core::{Document, Engine, Hit, HitKind, Renderer, Theme, Viewport};
-use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer};
+use reader_core::{Document, Engine, Hit, HitKind, OutlineEntry, Renderer, Theme, Viewport};
+use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 slint::include_modules!();
 
-/// The sample chapter bundled into the app (Android has no file picker yet).
-pub const SAMPLE: &str = include_str!("../../../samples/chapter.md");
+/// The sample chapters bundled into the app (there's no file picker yet).
+pub const SAMPLE: &str = concat!(
+    include_str!("../../../samples/chapter.md"),
+    "\n\n",
+    include_str!("../../../samples/chapter4.md")
+);
 
 const MIN_ZOOM: f32 = 0.5;
 const MAX_ZOOM: f32 = 4.0;
@@ -37,6 +41,8 @@ struct Pinch {
 pub struct Reader {
     engine: Engine,
     pub doc: Document,
+    /// Every heading, for the table of contents.
+    pub outline: Vec<OutlineEntry>,
     renderer: Renderer,
     /// 1.0 = reference font size (16 logical px).
     pub zoom: f32,
@@ -60,9 +66,11 @@ impl Reader {
         let mut engine = Engine::new();
         let width = view.0.max(100.0) - 2.0 * PAGE_PADDING;
         let doc = Document::new(&mut engine, source, width);
+        let outline = doc.outline();
         Reader {
             engine,
             doc,
+            outline,
             renderer: Renderer::new(),
             zoom: 1.0,
             scroll: 0.0,
@@ -81,7 +89,10 @@ impl Reader {
     pub fn open(&mut self, source: String) {
         let w = self.column_width(self.zoom);
         self.doc = Document::new(&mut self.engine, source, w);
+        self.outline = self.doc.outline();
+        let theme = self.renderer.theme();
         self.renderer = Renderer::new();
+        self.renderer.set_theme(theme);
         self.scroll = 0.0;
         self.dirty = true;
     }
@@ -139,6 +150,32 @@ impl Reader {
         self.scroll = new_anchor - anchor / zoom;
         self.clamp_scroll();
         self.dirty = true;
+    }
+
+    /// Jump so the heading of table-of-contents entry `i` is at the top.
+    pub fn jump_to_section(&mut self, i: usize) {
+        let Some(entry) = self.outline.get(i) else {
+            return;
+        };
+        // Positions of far-away blocks may still be estimates after a zoom;
+        // make them exact first (well under a millisecond for a chapter).
+        self.doc.settle();
+        self.fling = 0.0;
+        self.drag = None;
+        self.scroll = self.doc.top_of(entry.block);
+        self.clamp_scroll();
+        self.dirty = true;
+    }
+
+    /// Index of the table-of-contents entry for what's at the top of the view.
+    pub fn current_section(&self) -> Option<usize> {
+        // The section whose heading is at or above the top of the view.
+        let probe = self.scroll + 4.0;
+        Document::section_at(&self.outline, |b| self.doc.top_of(b), probe).or_else(|| {
+            // Above the first heading: count it if it's on screen.
+            let first = self.outline.first()?;
+            (self.doc.top_of(first.block) < self.scroll + self.view_height_units()).then_some(0)
+        })
     }
 
     pub fn set_dark(&mut self, dark: bool) {
@@ -327,6 +364,15 @@ pub fn connect(ui: &AppWindow, reader: Rc<RefCell<Reader>>) -> slint::Timer {
         let z = if factor == 0.0 { 1.0 } else { r.zoom * factor };
         r.set_zoom(z, anchor);
     });
+    let r = reader.clone();
+    let w = weak.clone();
+    ui.on_toc_selected(move |i| {
+        r.borrow_mut().jump_to_section(i as usize);
+        if let Some(ui) = w.upgrade() {
+            ui.set_toc_open(false);
+        }
+    });
+    set_toc(ui, &reader.borrow());
     let w = weak.clone();
     ui.on_send_to_ai(move || {
         if let Some(ui) = w.upgrade() {
@@ -369,6 +415,35 @@ pub fn tick_ui(ui: &AppWindow, reader: &Rc<RefCell<Reader>>, dt: f32) {
         ui.set_page(slint::Image::from_rgba8(buf));
         ui.set_zoom_text(format!("{:.0}%", r.zoom * 100.0).into());
         ui.set_status_text(r.status().into());
+        mark_current_section(ui, r.current_section());
+    }
+}
+
+/// Fill the table of contents from the document's headings.
+pub fn set_toc(ui: &AppWindow, r: &Reader) {
+    let entries: Vec<TocEntry> = r
+        .outline
+        .iter()
+        .map(|e| TocEntry {
+            title: e.title.clone().into(),
+            level: e.level as i32,
+            current: false,
+        })
+        .collect();
+    ui.set_toc(ModelRc::new(VecModel::from(entries)));
+}
+
+/// Highlight the section being read; touches only rows that change.
+fn mark_current_section(ui: &AppWindow, current: Option<usize>) {
+    let model = ui.get_toc();
+    for i in 0..model.row_count() {
+        if let Some(mut e) = model.row_data(i) {
+            let is = Some(i) == current;
+            if e.current != is {
+                e.current = is;
+                model.set_row_data(i, e);
+            }
+        }
     }
 }
 
@@ -401,7 +476,7 @@ pub fn run(source: String, title: &str) -> Result<(), slint::PlatformError> {
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     slint::android::init(app).expect("Slint Android backend");
-    run(SAMPLE.to_string(), "Homology and exact sequences").expect("app");
+    run(SAMPLE.to_string(), "Algebraic topology (sample)").expect("app");
 }
 
 #[cfg(test)]
@@ -434,6 +509,33 @@ mod tests {
         r.pointer_down(30.0, 30.0);
         let hit = r.pointer_up(30.0, 30.0).expect("tap hits the heading");
         assert!(hit.block_markdown.starts_with("# Chapter 3"));
+    }
+
+    #[test]
+    fn table_of_contents_lists_every_level_and_jumps() {
+        let mut r = Reader::new(SAMPLE.to_string(), (400.0, 700.0), 2.0);
+        // Two chapters, with sections, subsections and subsubsections.
+        let levels: Vec<u8> = r.outline.iter().map(|e| e.level).collect();
+        assert_eq!(levels.iter().filter(|&&l| l == 1).count(), 2);
+        for l in 2..=4 {
+            assert!(levels.contains(&l), "no level-{l} heading");
+        }
+        let ch4 = r
+            .outline
+            .iter()
+            .position(|e| e.title.starts_with("Chapter 4"))
+            .unwrap();
+        // Zoom first, so far-away positions are estimates, then jump.
+        r.set_zoom(1.7, 300.0);
+        assert!(r.doc.stale_blocks() > 0);
+        r.jump_to_section(ch4);
+        assert_eq!(r.doc.stale_blocks(), 0);
+        assert_eq!(r.doc.top_of(r.outline[ch4].block), r.scroll);
+        assert_eq!(r.current_section(), Some(ch4));
+        // A subsubsection near the end.
+        let last = r.outline.len() - 2;
+        r.jump_to_section(last);
+        assert!(r.current_section().unwrap() >= last);
     }
 
     #[test]

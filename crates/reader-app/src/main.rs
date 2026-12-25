@@ -28,7 +28,7 @@ fn load(path: Option<&String>) -> (String, String) {
                 .unwrap_or_default();
             (text, title)
         }
-        None => (SAMPLE.to_string(), "Homology and exact sequences".into()),
+        None => (SAMPLE.to_string(), "Algebraic topology (sample)".into()),
     }
 }
 
@@ -189,10 +189,57 @@ mod headless {
             r.set_zoom(1.3, anchor);
         }
         frame("5-dark");
+
+        // Table of contents as a sidebar: tap the ☰ button (light theme, 100%).
+        ui.invoke_toggle_dark();
+        ui.invoke_zoom_step(0.0);
+        reader.borrow_mut().scroll = 0.0;
+        let tap = |x: f32, y: f32| {
+            press(x, y);
+            release(x, y);
+            std::thread::sleep(std::time::Duration::from_millis(300)); // slide-in animation
+        };
+        tap(26.0, 24.0);
+        frame("6-toc-sidebar");
+
+        // Tap "Chapter 4" in the list (header 48 + rule 1, then rows of 50
+        // px for chapters and 40 px for the rest).
+        let target = reader
+            .borrow()
+            .outline
+            .iter()
+            .position(|e| e.title.starts_with("Chapter 4"))
+            .unwrap();
+        let row_y: f32 = reader.borrow().outline[..target]
+            .iter()
+            .map(|e| if e.level == 1 { 50.0 } else { 40.0 })
+            .sum();
+        tap(120.0, toolbar + 49.0 + row_y + 25.0);
+        let now = reader.borrow().current_section();
+        println!(
+            "tapped entry {target}; table of contents open: {}; reading section {:?}",
+            ui.get_toc_open(),
+            now
+        );
+        assert_eq!(now, Some(target), "jumping from the table of contents");
+        frame("7-jumped-to-chapter-4");
+
+        // Settings menu (⚙ is the fourth button from the right edge).
+        tap(232.0, 24.0);
+        frame("8-settings");
+        println!("settings open: {}", ui.get_settings_open());
+
+        // Full-screen table of contents, in dark mode.
+        ui.set_settings_open(false);
+        ui.set_toc_fullscreen(true);
+        ui.invoke_toggle_dark();
+        tap(26.0, 24.0);
+        frame("9-toc-fullscreen-dark");
     }
 
     fn render(window: &MinimalSoftwareWindow) -> tiny_skia::Pixmap {
         let mut buf = vec![PremultipliedRgbaColor::default(); (W * H) as usize];
+        slint::platform::update_timers_and_animations();
         window.request_redraw();
         window.draw_if_needed(|r| {
             r.render(&mut buf, W as usize);

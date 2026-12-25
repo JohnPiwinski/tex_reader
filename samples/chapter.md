@@ -19,6 +19,8 @@ A **chain map** $f_\bullet : C_\bullet \to D_\bullet$ is a family of maps $f_n :
 Two chain maps $f, g : C_\bullet \to D_\bullet$ are **chain homotopic** if there are maps $h_n : C_n \to D_{n+1}$ with
 $$f_n - g_n = \partial_{n+1} h_n + h_{n-1} \partial_n.$$
 
+#### Homotopy invariance
+
 **Lemma 3.1.** Chain homotopic maps induce the same map on homology.
 
 *Proof.* Let $z \in Z_n(C)$. Then $f_n(z) - g_n(z) = \partial h_n(z) + h_{n-1}(\partial z) = \partial h_n(z)$, which is a boundary. So $[f_n z] = [g_n z]$ in $H_n(D)$. $\square$
@@ -56,6 +58,8 @@ commute.
 
 For a subspace $A \subseteq X$ put $C_n(X, A) = C_n(X) / C_n(A)$. The short exact sequence $0 \to C_\bullet(A) \to C_\bullet(X) \to C_\bullet(X, A) \to 0$ gives
 $$\cdots \to H_n(A) \to H_n(X) \to H_n(X, A) \xrightarrow{\partial} H_{n-1}(A) \to \cdots$$
+
+#### The pair $(D^n, S^{n-1})$
 
 **Example 3.3.** For the disk and its boundary circle, $(D^n, S^{n-1})$, the long exact sequence and contractibility of $D^n$ give $H_k(D^n, S^{n-1}) \cong \tilde{H}_{k-1}(S^{n-1})$.
 

@@ -114,13 +114,27 @@ impl Renderer {
         match &b.kind {
             BlockKind::Rule => {
                 let (px, py) = to_px(ox, oy);
-                fill_rect(canvas, px, py, avail * s, (0.08 * s).max(1.0), self.theme.rule);
+                fill_rect(
+                    canvas,
+                    px,
+                    py,
+                    avail * s,
+                    (0.08 * s).max(1.0),
+                    self.theme.rule,
+                );
             }
             BlockKind::DisplayMath(id) => {
                 if let Some(layout) = &b.layout {
                     // Failed equation: drawn as code text.
                     let (px, py) = to_px(ox, oy);
-                    fill_rect(canvas, px, py, avail * s, b.height * s, self.theme.code_background);
+                    fill_rect(
+                        canvas,
+                        px,
+                        py,
+                        avail * s,
+                        b.height * s,
+                        self.theme.code_background,
+                    );
                     self.draw_layout(
                         doc,
                         layout,
@@ -137,7 +151,14 @@ impl Renderer {
             }
             BlockKind::Code => {
                 let (px, py) = to_px(ox, oy);
-                fill_rect(canvas, px, py, avail * s, b.height * s, self.theme.code_background);
+                fill_rect(
+                    canvas,
+                    px,
+                    py,
+                    avail * s,
+                    b.height * s,
+                    self.theme.code_background,
+                );
                 let layout = b.layout.as_ref().unwrap();
                 self.draw_layout(
                     doc,
@@ -323,13 +344,23 @@ impl Renderer {
         if let Some((scale, pix, used)) = self.eq_cache.get_mut(&id) {
             *used = frame;
             if (*scale - px_per_unit).abs() < 1e-4 {
-                canvas.draw_pixmap(px, py, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+                canvas.draw_pixmap(
+                    px,
+                    py,
+                    pix.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
                 self.stats.equations_drawn += 1;
                 return;
             }
             if vp.interactive {
                 let k = px_per_unit / *scale;
-                let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+                let paint = PixmapPaint {
+                    quality: tiny_skia::FilterQuality::Bilinear,
+                    ..Default::default()
+                };
                 let ts = Transform::from_row(k, 0.0, 0.0, k, px as f32, py as f32);
                 canvas.draw_pixmap(0, 0, pix.as_ref(), &paint, ts, None);
                 self.stats.equations_drawn += 1;
@@ -338,10 +369,20 @@ impl Renderer {
         }
         let mut pix = typst_render::render(
             page,
-            &typst_render::RenderOptions { pixel_per_pt: Scalar::new(px_per_unit as f64), render_bleed: false },
+            &typst_render::RenderOptions {
+                pixel_per_pt: Scalar::new(px_per_unit as f64),
+                render_bleed: false,
+            },
         );
         recolor_math(&mut pix, &self.theme);
-        canvas.draw_pixmap(px, py, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        canvas.draw_pixmap(
+            px,
+            py,
+            pix.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
         self.eq_cache.insert(id, (px_per_unit, pix, frame));
         self.stats.equations_rasterised += 1;
         self.stats.equations_drawn += 1;

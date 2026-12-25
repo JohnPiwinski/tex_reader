@@ -94,7 +94,13 @@ fn main() {
             },
         );
         draw.push(ms(t));
-        if std::env::var("BENCH_DEBUG").is_ok() { eprintln!("frame {k}: {:.1} ms {:?} scroll {scroll}", draw.last().unwrap(), renderer.stats); }
+        if std::env::var("BENCH_DEBUG").is_ok() {
+            eprintln!(
+                "frame {k}: {:.1} ms {:?} scroll {scroll}",
+                draw.last().unwrap(),
+                renderer.stats
+            );
+        }
     }
     let stats = renderer.stats;
     println!(
@@ -139,7 +145,14 @@ fn main() {
             },
         );
         scroll_frames.push(ms(t));
-        if std::env::var("BENCH_DEBUG").is_ok() && k < 3 { eprintln!("scroll frame {k}: {:.1} ms {:?} scroll {scroll} of {}", scroll_frames.last().unwrap(), renderer.stats, doc.total_height); }
+        if std::env::var("BENCH_DEBUG").is_ok() && k < 3 {
+            eprintln!(
+                "scroll frame {k}: {:.1} ms {:?} scroll {scroll} of {}",
+                scroll_frames.last().unwrap(),
+                renderer.stats,
+                doc.total_height
+            );
+        }
     }
     println!(
         "scrolling at 200%: {:.1} ms per frame median",

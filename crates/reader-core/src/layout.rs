@@ -384,6 +384,56 @@ impl Document {
         self.total_height = y + PAGE_PADDING;
     }
 
+    /// The document's headings, in order: the table of contents.
+    pub fn outline(&self) -> Vec<OutlineEntry> {
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| match b.kind {
+                BlockKind::Heading(level) => Some(OutlineEntry {
+                    level,
+                    title: self.plain_text(i),
+                    block: i,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A block's text for display outside the page (the outline): inline
+    /// equations come back as readable plain text (`$S^{n-1}$` -> `Sⁿ⁻¹`).
+    pub fn plain_text(&self, block: usize) -> String {
+        let b = &self.blocks[block];
+        let mut out = String::with_capacity(b.text.len());
+        let mut last = 0;
+        for &(at, id) in &b.inline_eqs {
+            out.push_str(&b.text[last..at]);
+            out.push_str(&crate::plain::latex_to_plain(&self.equations[id].latex));
+            last = at + markdown::OBJECT_REPLACEMENT.len_utf8();
+        }
+        out.push_str(&b.text[last..]);
+        out
+    }
+
+    /// The outline entry the reader is in at document y: the last heading
+    /// at or above it. `None` before the first heading.
+    pub fn section_at(
+        outline: &[OutlineEntry],
+        tops: impl Fn(usize) -> f32,
+        y: f32,
+    ) -> Option<usize> {
+        outline.iter().rposition(|e| tops(e.block) <= y)
+    }
+
+    /// Finish any line breaking left over from a zoom, so every block's
+    /// position is exact (needed before jumping to a far-away block).
+    pub fn settle(&mut self) {
+        if self.stale > 0 {
+            let w = self.width;
+            self.relayout_all(w);
+        }
+    }
+
     /// Where a block's content starts (after its space_before), in layout units.
     pub fn content_origin(&self, block: usize) -> (f32, f32) {
         let b = &self.blocks[block];
@@ -606,6 +656,16 @@ fn build_layout(
         }
     }
     builder.build(text)
+}
+
+/// One heading in the table of contents.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlineEntry {
+    /// 1 for `#`, 2 for `##`, ...
+    pub level: u8,
+    pub title: String,
+    /// Index of the heading's block.
+    pub block: usize,
 }
 
 /// What a tap landed on, with the source text to hand to an AI.
@@ -847,6 +907,32 @@ mod tests {
                 word: Some("Some".into())
             }
         );
+    }
+
+    #[test]
+    fn outline_lists_headings_with_math_as_latex() {
+        let md = "# One\n\ntext\n\n## Two $x^2$\n\nmore\n\n### Three\n\n# Four\n";
+        let mut e = Engine::new();
+        let mut d = Document::new(&mut e, md.to_string(), 300.0);
+        let o = d.outline();
+        let titles: Vec<_> = o.iter().map(|e| (e.level, e.title.as_str())).collect();
+        assert_eq!(
+            titles,
+            vec![(1, "One"), (2, "Two x²"), (3, "Three"), (1, "Four")]
+        );
+        assert!(matches!(d.blocks[o[2].block].kind, BlockKind::Heading(3)));
+        // The section at a point is the last heading above it.
+        let top = |i: usize| d.top_of(i);
+        assert_eq!(Document::section_at(&o, top, 0.0), None);
+        assert_eq!(
+            Document::section_at(&o, top, d.top_of(o[1].block) + 1.0),
+            Some(1)
+        );
+        assert_eq!(Document::section_at(&o, top, d.total_height), Some(3));
+        // Settling after a lazy zoom makes positions exact.
+        d.set_width(120.0, 0.0..10.0, 0.0);
+        d.settle();
+        assert_eq!(d.stale_blocks(), 0);
     }
 
     #[test]

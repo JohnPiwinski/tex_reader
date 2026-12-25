@@ -1,7 +1,75 @@
 // App chrome around the reading view. The page itself is drawn in Rust
 // (reader-core) and shown here as an image; every touch on it goes back to
 // Rust, which hit-tests its own layout.
-import { Button, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
+import { Button, HorizontalBox, ListView, Palette, Switch, VerticalBox } from "std-widgets.slint";
+
+// One heading in the table of contents.
+export struct TocEntry {
+    title: string,
+    // 1 = chapter (#), 2 = section (##), 3 = subsection, 4 = subsubsection...
+    level: int,
+    // The section the reader is in now.
+    current: bool,
+}
+
+// The hierarchical table of contents: every heading, indented by level, with
+// a guide line per level. Used both as a sidebar and full screen.
+component TocList inherits Rectangle {
+    in property <[TocEntry]> entries;
+    in property <bool> dark;
+    in property <color> ink;
+    in property <color> ink-soft;
+    callback selected(int);
+    callback close();
+
+    background: dark ? #1d1d21 : #ffffff;
+    // Swallow touches so they don't reach the page underneath.
+    TouchArea { }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 6px;
+            height: 48px;
+            Text {
+                text: "Contents";
+                font-size: 17px;
+                font-weight: 700;
+                color: root.ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button { text: "✕"; width: 44px; clicked => { root.close(); } }
+        }
+        Rectangle { height: 1px; background: root.dark ? #3a3a3e : #e2e0da; }
+        ListView {
+            for e[i] in root.entries: Rectangle {
+                height: e.level == 1 ? 50px : 40px;
+                background: e.current ? (root.dark ? #2a3850 : #e4ecf9)
+                    : row-touch.pressed ? (root.dark ? #2a2a2e : #efeee9) : transparent;
+                // One vertical guide line per level above this one.
+                for l in e.level - 1: Rectangle {
+                    x: 22px + l * 18px;
+                    width: 1px;
+                    height: parent.height;
+                    background: root.dark ? #3a3a3e : #dcdad4;
+                }
+                Text {
+                    x: 16px + (e.level - 1) * 18px + (e.level > 1 ? 14px : 0px);
+                    width: parent.width - self.x - 12px;
+                    height: parent.height;
+                    text: e.title;
+                    font-size: e.level == 1 ? 16px : e.level == 2 ? 15px : e.level == 3 ? 14px : 13px;
+                    font-weight: e.level == 1 ? 700 : e.level == 2 ? 600 : 400;
+                    color: e.level >= 4 ? root.ink-soft : root.ink;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                row-touch := TouchArea { clicked => { root.selected(i); } }
+            }
+        }
+    }
+}
 
 export component AppWindow inherits Window {
     title: "TeX Reader";
@@ -24,6 +92,14 @@ export component AppWindow inherits Window {
     in property <string> doc-title: "Reader";
     in property <string> zoom-text: "100%";
     in property <string> status-text;
+    // Table of contents.
+    in property <[TocEntry]> toc;
+    in-out property <bool> toc-open: false;
+    // Settings: show the table of contents full screen instead of as a sidebar.
+    in-out property <bool> toc-fullscreen: false;
+    in-out property <bool> settings-open: false;
+    callback toc-selected(int);
+
     // AI hand-off panel.
     in-out property <bool> panel-open: false;
     in property <string> context-text;
@@ -59,7 +135,13 @@ export component AppWindow inherits Window {
             if (event.text == Key.PageUp) { root.wheel(0, root.page-height * 0.9, 0, false); return accept; }
             if (event.text == Key.DownArrow) { root.wheel(0, -40px, 0, false); return accept; }
             if (event.text == Key.UpArrow) { root.wheel(0, 40px, 0, false); return accept; }
-            if (event.text == Key.Escape) { root.panel-open = false; return accept; }
+            if (event.text == Key.Escape) {
+                if (root.settings-open) { root.settings-open = false; }
+                else if (root.toc-open) { root.toc-open = false; }
+                else { root.panel-open = false; }
+                return accept;
+            }
+            if (event.text == "t") { root.toc-open = !root.toc-open; return accept; }
             if (event.text == "d") { root.toggle-dark(); return accept; }
             reject
         }
@@ -70,9 +152,10 @@ export component AppWindow inherits Window {
                 height: 48px;
                 background: root.chrome-bg;
                 HorizontalLayout {
-                    padding-left: 12px;
+                    padding-left: 4px;
                     padding-right: 6px;
                     spacing: 4px;
+                    Button { text: "☰"; width: 44px; clicked => { root.settings-open = false; root.toc-open = !root.toc-open; } }
                     Text {
                         text: root.doc-title;
                         vertical-alignment: center;
@@ -82,7 +165,7 @@ export component AppWindow inherits Window {
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
-                    Button { text: root.dark ? "☀" : "☾"; width: 44px; clicked => { root.toggle-dark(); } }
+                    Button { text: "⚙"; width: 44px; clicked => { root.settings-open = !root.settings-open; } }
                     Button { text: "−"; width: 44px; clicked => { root.zoom-step(1 / 1.15); } }
                     Text {
                         text: root.zoom-text;
@@ -123,6 +206,72 @@ export component AppWindow inherits Window {
                         scroll-event(e) => {
                             if (root.wheel(e.delta-x, e.delta-y, self.mouse-y, e.modifiers.control)) { return accept; }
                             reject
+                        }
+                    }
+                }
+
+                // Dims the page behind the sidebar; a tap on it closes the sidebar.
+                if root.toc-open && !root.toc-fullscreen: Rectangle {
+                    background: #00000066;
+                    TouchArea { clicked => { root.toc-open = false; } }
+                }
+
+                toc-view := TocList {
+                    property <length> side-width: min(330px, parent.width * 0.86);
+                    width: root.toc-fullscreen ? parent.width : self.side-width;
+                    height: parent.height;
+                    x: root.toc-fullscreen || root.toc-open ? 0px : -self.width;
+                    animate x { duration: 220ms; easing: ease-out; }
+                    visible: root.toc-open || (!root.toc-fullscreen && self.x > -self.width + 0.5px);
+                    entries: root.toc;
+                    dark: root.dark;
+                    ink: root.ink;
+                    ink-soft: root.ink-soft;
+                    selected(i) => { root.toc-selected(i); }
+                    close => { root.toc-open = false; }
+                }
+
+                // Settings menu.
+                if root.settings-open: Rectangle {
+                    TouchArea { clicked => { root.settings-open = false; } }
+                    Rectangle {
+                        x: parent.width - self.width - 8px;
+                        y: 6px;
+                        width: min(300px, parent.width - 16px);
+                        height: settings-layout.preferred-height;
+                        background: root.dark ? #26262a : #ffffff;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: root.dark ? #3a3a3e : #dcdad4;
+                        drop-shadow-blur: 12px;
+                        drop-shadow-color: #00000040;
+                        TouchArea { }
+                        settings-layout := VerticalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+                            Text { text: "Settings"; font-size: 16px; font-weight: 700; color: root.ink; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text { text: "Dark mode"; color: root.ink; vertical-alignment: center; horizontal-stretch: 1; }
+                                Switch {
+                                    checked: root.dark;
+                                    toggled => { if (self.checked != root.dark) { root.toggle-dark(); } }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "Full-screen table of contents";
+                                    color: root.ink;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    wrap: word-wrap;
+                                }
+                                Switch {
+                                    checked: root.toc-fullscreen;
+                                    toggled => { root.toc-fullscreen = self.checked; }
+                                }
+                            }
                         }
                     }
                 }

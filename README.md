@@ -8,7 +8,13 @@ There is no Kotlin, Java, Swift or Objective-C in this repository. The Android e
 |---|---|---|---|
 | ![](docs/screenshots/1-open-100.png) | ![](docs/screenshots/2-pinched-180.png) | ![](docs/screenshots/4-tapped-equation.png) | ![](docs/screenshots/5-dark.png) |
 
-These are screenshots of the real Slint UI at phone size (412 × 892 logical px at 2.625×), produced by `tex-reader --headless`. The pinch was fed through the app's gesture callbacks; the drag and the tap went through Slint's own pointer events.
+| Contents sidebar | After tapping "Chapter 4" | Settings | Full-screen contents, dark |
+|---|---|---|---|
+| ![](docs/screenshots/6-toc-sidebar.png) | ![](docs/screenshots/7-jumped-to-chapter-4.png) | ![](docs/screenshots/8-settings.png) | ![](docs/screenshots/9-toc-fullscreen-dark.png) |
+
+**Table of contents.** The ☰ button slides out a sidebar from the left listing every heading in the file: chapters, sections, subsections and subsubsections (and deeper), indented by level with a guide line per level. The section you're reading is highlighted. Tapping an entry jumps there and closes the list. The ⚙ settings menu has a switch to show the contents full screen instead of as a sidebar, and the dark mode switch. Math in headings shows as plain text in the list (`$(D^n, S^{n-1})$` becomes "(Dⁿ, Sⁿ⁻¹)").
+
+These are screenshots of the real Slint UI at phone size (412 × 892 logical px at 2.625×), produced by `tex-reader --headless`. The pinch was fed through the app's gesture callbacks; the drag and the taps (on an equation, on ☰, on a contents entry, on ⚙) went through Slint's own pointer events. The bundled sample is two chapters of algebraic topology.
 
 ## Status
 
@@ -60,6 +66,7 @@ crates/reader-core   the reading view: no UI toolkit, no platform code
   src/layout.rs      Parley paragraphs, zoom/re-break, hit testing
   src/render.rs      tiny-skia drawing of the visible part
   src/theme.rs       light and dark colours
+  src/plain.rs       LaTeX as plain Unicode text (for the contents list)
   examples/bench.rs  the timings above
   examples/mitex_aliases.rs   finds LaTeX commands the prelude doesn't define
   examples/eqsheet.rs         renders a list of equations to one PNG
@@ -70,6 +77,7 @@ crates/reader-app    the Slint app (Android + desktop)
 ios/                 .app bundling, simulator smoke test (used by the workflow)
 .github/workflows/ios.yml   iOS build on GitHub's macOS machines
 samples/chapter.md   a homology chapter with ~120 equations
+samples/chapter4.md  a short cohomology chapter (the app bundles both)
 ```
 
 ## Running on the desktop
@@ -78,7 +86,7 @@ samples/chapter.md   a homology chapter with ~120 equations
 cargo run --release -p reader-app -- samples/chapter.md
 ```
 
-Drag or use the wheel to scroll. Ctrl+wheel, the + and − buttons, or the `+`, `-` and `0` keys zoom. The ☾/☀ button or the `d` key switches dark mode, which starts from the system setting. Click a word or an equation to open the panel with its source. Trackpad pinch works where winit reports it.
+Drag or use the wheel to scroll. Ctrl+wheel, the + and − buttons, or the `+`, `-` and `0` keys zoom. The `d` key or the switch in ⚙ settings toggles dark mode, which starts from the system setting. ☰ or the `t` key opens the table of contents. Click a word or an equation to open the panel with its source. Trackpad pinch works where winit reports it.
 
 Without a display:
 
@@ -86,7 +94,7 @@ Without a display:
 cargo run --release -p reader-app -- --headless out_dir [file.md]
 ```
 
-Tests: `cargo test --release --workspace` (13 tests: dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
+Tests: `cargo test --release --workspace` (16 tests: the table of contents listing every heading level and jumping exactly even right after a zoom, heading math as plain text, dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
 
 ## Building for Android
 
@@ -97,7 +105,7 @@ This is the intended route. It is **untested**, because the toolchain couldn't b
 3. `cargo install cargo-apk`
 4. `cd crates/reader-app && cargo apk build --release`, then `cargo apk run --release` with a phone connected.
 
-The app opens the bundled sample chapter, since there's no file picker yet.
+The app opens the bundled sample chapters, since there's no file picker yet.
 
 ## iOS
 
