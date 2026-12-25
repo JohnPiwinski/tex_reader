@@ -1,13 +1,23 @@
 // App chrome around the reading view. The page itself is drawn in Rust
 // (reader-core) and shown here as an image; every touch on it goes back to
 // Rust, which hit-tests its own layout.
-import { Button, HorizontalBox, VerticalBox } from "std-widgets.slint";
+import { Button, HorizontalBox, VerticalBox, Palette } from "std-widgets.slint";
 
 export component AppWindow inherits Window {
     title: "TeX Reader";
     preferred-width: 412px;
     preferred-height: 860px;
-    background: #fbfaf7;
+    // Dark mode: starts from the system setting; the toolbar button flips it.
+    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> chrome-bg: dark ? #222226 : #f1efe9;
+    out property <color> ink: dark ? #e4e2dc : #1c1c1e;
+    out property <color> ink-soft: dark ? #a09d96 : #55555a;
+    background: dark ? #17171a : #fbfaf7;
+
+    public function toggle-dark() {
+        root.dark = !root.dark;
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+    }
 
     // Drawn page (physical pixels) and status.
     in property <image> page;
@@ -50,6 +60,7 @@ export component AppWindow inherits Window {
             if (event.text == Key.DownArrow) { root.wheel(0, -40px, 0, false); return accept; }
             if (event.text == Key.UpArrow) { root.wheel(0, 40px, 0, false); return accept; }
             if (event.text == Key.Escape) { root.panel-open = false; return accept; }
+            if (event.text == "d") { root.toggle-dark(); return accept; }
             reject
         }
 
@@ -57,7 +68,7 @@ export component AppWindow inherits Window {
             // Toolbar
             Rectangle {
                 height: 48px;
-                background: #f1efe9;
+                background: root.chrome-bg;
                 HorizontalLayout {
                     padding-left: 12px;
                     padding-right: 6px;
@@ -67,17 +78,18 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                         font-size: 15px;
                         font-weight: 600;
-                        color: #1c1c1e;
+                        color: root.ink;
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
+                    Button { text: root.dark ? "☀" : "☾"; width: 44px; clicked => { root.toggle-dark(); } }
                     Button { text: "−"; width: 44px; clicked => { root.zoom-step(1 / 1.15); } }
                     Text {
                         text: root.zoom-text;
                         vertical-alignment: center;
                         horizontal-alignment: center;
                         width: 52px;
-                        color: #3a3a3c;
+                        color: root.ink-soft;
                     }
                     Button { text: "+"; width: 44px; clicked => { root.zoom-step(1.15); } }
                 }
@@ -120,9 +132,9 @@ export component AppWindow inherits Window {
             Rectangle {
                 visible: root.panel-open;
                 height: root.panel-open ? 260px : 0px;
-                background: #ffffff;
+                background: root.dark ? #1d1d21 : #ffffff;
                 border-width: 1px;
-                border-color: #dcdad4;
+                border-color: root.dark ? #3a3a3e : #dcdad4;
                 VerticalLayout {
                     padding: 10px;
                     spacing: 6px;
@@ -131,6 +143,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: "Context for the AI";
                             font-weight: 600;
+                            color: root.ink;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
@@ -139,7 +152,7 @@ export component AppWindow inherits Window {
                         Button { text: "✕"; width: 40px; clicked => { root.panel-open = false; } }
                     }
                     Rectangle {
-                        background: #f6f5f1;
+                        background: root.dark ? #26262a : #f6f5f1;
                         border-radius: 4px;
                         vertical-stretch: 1;
                         clip: true;
@@ -152,13 +165,13 @@ export component AppWindow inherits Window {
                             wrap: word-wrap;
                             single-line: false;
                             font-size: 13px;
-                            color: #1c1c1e;
+                            color: root.ink;
                         }
                     }
                     if root.panel-note != "": Text {
                         text: root.panel-note;
                         font-size: 12px;
-                        color: #55555a;
+                        color: root.ink-soft;
                         wrap: word-wrap;
                     }
                 }
@@ -166,12 +179,12 @@ export component AppWindow inherits Window {
 
             Rectangle {
                 height: 22px;
-                background: #f1efe9;
+                background: root.chrome-bg;
                 Text {
                     x: 10px;
                     text: root.status-text;
                     font-size: 11px;
-                    color: #55555a;
+                    color: root.ink-soft;
                     vertical-alignment: center;
                     height: parent.height;
                 }

@@ -171,6 +171,18 @@ mod headless {
             ui.get_panel_open(),
             ui.get_context_text()
         );
+
+        // Dark mode through the toolbar button's function, panel closed,
+        // zoomed in a little.
+        ui.set_dark(false);
+        ui.invoke_toggle_dark();
+        ui.set_panel_open(false);
+        {
+            let mut r = reader.borrow_mut();
+            let anchor = r.view.1 / 2.0;
+            r.set_zoom(1.3, anchor);
+        }
+        frame("5-dark");
     }
 
     fn render(window: &MinimalSoftwareWindow) -> tiny_skia::Pixmap {

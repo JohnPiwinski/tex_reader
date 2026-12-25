@@ -13,11 +13,8 @@ use typst::utils::Scalar;
 
 use crate::layout::{Block, Brush, Document, PAGE_PADDING};
 use crate::markdown::BlockKind;
+use crate::theme::{Theme, recolor_math};
 
-pub const BACKGROUND: [u8; 4] = [0xfb, 0xfa, 0xf7, 0xff];
-const CODE_BG: [u8; 4] = [0xee, 0xed, 0xea, 0xff];
-const QUOTE_BAR: [u8; 4] = [0xc8, 0xc6, 0xc0, 0xff];
-const RULE: [u8; 4] = [0xd0, 0xce, 0xc8, 0xff];
 const CODE_PADDING: f32 = 8.0;
 
 #[derive(Default)]
@@ -29,6 +26,7 @@ pub struct Renderer {
     /// Equation id -> (pixels per unit it was drawn at, raster, last frame used).
     eq_cache: HashMap<usize, (f32, Pixmap, u64)>,
     frame: u64,
+    theme: Theme,
     pub stats: FrameStats,
 }
 
@@ -58,15 +56,24 @@ impl Renderer {
         Self::default()
     }
 
+    pub fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    /// Switch colours. Layouts are untouched; only cached equation bitmaps
+    /// are redrawn (glyph bitmaps are keyed by colour already).
+    pub fn set_theme(&mut self, theme: Theme) {
+        if theme != self.theme {
+            self.theme = theme;
+            self.eq_cache.clear();
+        }
+    }
+
     pub fn render(&mut self, doc: &Document, canvas: &mut Pixmap, vp: Viewport) {
         self.frame += 1;
         self.stats = FrameStats::default();
-        canvas.fill(Color::from_rgba8(
-            BACKGROUND[0],
-            BACKGROUND[1],
-            BACKGROUND[2],
-            BACKGROUND[3],
-        ));
+        let bg = self.theme.background;
+        canvas.fill(Color::from_rgba8(bg[0], bg[1], bg[2], bg[3]));
         if doc.blocks.is_empty() {
             return;
         }
@@ -100,20 +107,20 @@ impl Renderer {
                 py,
                 3.0f32.max(s * 0.2),
                 (b.height + b.space_before) * s,
-                QUOTE_BAR,
+                self.theme.quote_bar,
             );
         }
 
         match &b.kind {
             BlockKind::Rule => {
                 let (px, py) = to_px(ox, oy);
-                fill_rect(canvas, px, py, avail * s, (0.08 * s).max(1.0), RULE);
+                fill_rect(canvas, px, py, avail * s, (0.08 * s).max(1.0), self.theme.rule);
             }
             BlockKind::DisplayMath(id) => {
                 if let Some(layout) = &b.layout {
                     // Failed equation: drawn as code text.
                     let (px, py) = to_px(ox, oy);
-                    fill_rect(canvas, px, py, avail * s, b.height * s, CODE_BG);
+                    fill_rect(canvas, px, py, avail * s, b.height * s, self.theme.code_background);
                     self.draw_layout(
                         doc,
                         layout,
@@ -130,7 +137,7 @@ impl Renderer {
             }
             BlockKind::Code => {
                 let (px, py) = to_px(ox, oy);
-                fill_rect(canvas, px, py, avail * s, b.height * s, CODE_BG);
+                fill_rect(canvas, px, py, avail * s, b.height * s, self.theme.code_background);
                 let layout = b.layout.as_ref().unwrap();
                 self.draw_layout(
                     doc,
@@ -199,7 +206,7 @@ impl Renderer {
                 match item {
                     PositionedLayoutItem::GlyphRun(run) => {
                         let style = run.style();
-                        let color = style.brush.0;
+                        let color = self.theme.ink(style.brush);
                         let font = run.run().font();
                         let size = run.run().font_size();
                         let key_font = (font.data.id(), font.index);
@@ -271,7 +278,7 @@ impl Renderer {
                                 y,
                                 run.advance() * s,
                                 (sz * s).max(1.0),
-                                u.brush.0,
+                                self.theme.ink(u.brush),
                             );
                         }
                         if let Some(st) = &style.strikethrough {
@@ -284,7 +291,7 @@ impl Renderer {
                                 y,
                                 run.advance() * s,
                                 (sz * s).max(1.0),
-                                st.brush.0,
+                                self.theme.ink(st.brush),
                             );
                         }
                     }
@@ -329,10 +336,11 @@ impl Renderer {
                 return;
             }
         }
-        let pix = typst_render::render(
+        let mut pix = typst_render::render(
             page,
             &typst_render::RenderOptions { pixel_per_pt: Scalar::new(px_per_unit as f64), render_bleed: false },
         );
+        recolor_math(&mut pix, &self.theme);
         canvas.draw_pixmap(px, py, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
         self.eq_cache.insert(id, (px_per_unit, pix, frame));
         self.stats.equations_rasterised += 1;

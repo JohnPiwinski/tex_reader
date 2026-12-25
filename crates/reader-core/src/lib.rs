@@ -12,7 +12,9 @@ pub mod layout;
 pub mod markdown;
 pub mod math;
 pub mod render;
+pub mod theme;
 pub mod world;
 
 pub use layout::{Document, Engine, Hit, HitKind};
 pub use render::{Renderer, Viewport};
+pub use theme::Theme;

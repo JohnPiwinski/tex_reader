@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use reader_core::layout::PAGE_PADDING;
-use reader_core::{Document, Engine, Hit, HitKind, Renderer, Viewport};
+use reader_core::{Document, Engine, Hit, HitKind, Renderer, Theme, Viewport};
 use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer};
 
 slint::include_modules!();
@@ -139,6 +139,14 @@ impl Reader {
         self.scroll = new_anchor - anchor / zoom;
         self.clamp_scroll();
         self.dirty = true;
+    }
+
+    pub fn set_dark(&mut self, dark: bool) {
+        let theme = if dark { Theme::DARK } else { Theme::LIGHT };
+        if self.renderer.theme() != theme {
+            self.renderer.set_theme(theme);
+            self.dirty = true;
+        }
     }
 
     pub fn scroll_by(&mut self, dy_logical: f32) {
@@ -355,6 +363,7 @@ pub fn tick_ui(ui: &AppWindow, reader: &Rc<RefCell<Reader>>, dt: f32) {
     let mut r = reader.borrow_mut();
     let dpr = ui.window().scale_factor();
     r.resize((ui.get_page_width(), ui.get_page_height()), dpr);
+    r.set_dark(ui.get_dark());
     if r.tick(dt) {
         let buf = r.draw();
         ui.set_page(slint::Image::from_rgba8(buf));

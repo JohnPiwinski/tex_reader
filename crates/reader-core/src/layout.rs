@@ -29,15 +29,17 @@ use parley::{
 use crate::markdown::{self, BlockKind, InlineStyle, ParsedDoc};
 use crate::math::{self, EqBox, EqRequest};
 
-/// Colour carried through Parley as the text brush (RGBA).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Brush(pub [u8; 4]);
+/// What a run of text is (body, link, code...), carried through Parley as
+/// the text brush. The renderer turns it into a colour with the current
+/// `Theme`, so changing theme doesn't touch the layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Brush(pub u8);
 
-pub const TEXT_COLOR: Brush = Brush([0x1c, 0x1c, 0x1e, 0xff]);
-pub const LINK_COLOR: Brush = Brush([0x1f, 0x5f, 0xbf, 0xff]);
-pub const CODE_COLOR: Brush = Brush([0x3a, 0x3a, 0x3c, 0xff]);
-pub const ERROR_COLOR: Brush = Brush([0xb0, 0x20, 0x20, 0xff]);
-pub const MARKER_COLOR: Brush = Brush([0x55, 0x55, 0x5a, 0xff]);
+pub const TEXT_COLOR: Brush = Brush(0);
+pub const LINK_COLOR: Brush = Brush(1);
+pub const CODE_COLOR: Brush = Brush(2);
+pub const ERROR_COLOR: Brush = Brush(3);
+pub const MARKER_COLOR: Brush = Brush(4);
 
 /// Page padding on each side, in layout units (scales with zoom, like CSS em).
 pub const PAGE_PADDING: f32 = 14.0;
