@@ -13,7 +13,7 @@ These are screenshots of the real Slint UI at phone size (412 × 892 logical px 
 ## Status
 
 - **Works on desktop** (Linux tested), headless and windowed.
-- **iOS: builds and starts in the simulator**, on GitHub's macOS machines (see [iOS](#ios)). The workflow checks that the app is still running after 20 seconds and that its screenshot shows a page of text. A real iPhone needs the app signed first.
+- **iOS: builds and starts in the simulator**, on GitHub's macOS machines (see [iOS](#ios)). On the latest run it was still running in an iPhone 17 simulator (iOS 26.2) after 20 seconds, and its screenshot was 92% light page and 6% dark text, as a page of text should be. A real iPhone needs the app signed first.
 - **Android: not built yet.** The code has an Android entry point and `cargo apk` metadata, and the layout core type-checks for `aarch64-linux-android`. But no APK was built, because the machine this was written on can't reach Google's download server for the Android SDK and NDK. See [Building for Android](#building-for-android).
 - The AI hand-off is a stub. The panel shows the exact text that would be sent, with Copy and Send buttons. Send doesn't call anything.
 
@@ -114,7 +114,7 @@ On iOS, Slint's winit backend draws with Skia on Metal; nothing iOS-specific is 
 **Putting it on a real iPhone** needs Apple's signing, which can't happen in CI without your Apple account:
 
 - With a Mac: `ios/build.sh device`, then sign the app with your Apple ID's development certificate and a provisioning profile that includes your phone (Xcode creates both when you sign in under Settings → Accounts), and install it with Xcode's Devices window. Set `BUNDLE_ID` to an identifier of your own first.
-- Without a Mac: tools such as AltStore or Sideloadly re-sign an `.ipa` with a free Apple ID from Windows or Linux and install it over USB. With a free Apple ID the app stops opening after 7 days and has to be re-signed. A paid developer account ($99 a year) gives one-year signatures and TestFlight.
+- Without a Mac: tools such as AltStore or Sideloadly re-sign an `.ipa` with a free Apple ID from a Windows PC and install it over USB. With a free Apple ID the app stops opening after 7 days and has to be re-signed. A paid developer account ($99 a year) gives one-year signatures and TestFlight.
 - With the Apple ID's certificate stored as GitHub secrets, the workflow could sign the device build too. That isn't set up, so the repository holds no Apple credentials.
 
 ## Notes on Rust for Android, from building this
