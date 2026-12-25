@@ -1,4 +1,6 @@
-//! Desktop runner.
+//! Desktop and iOS entry point.
+//!
+//! On iOS this is the app's executable: it opens the bundled sample chapter.
 //!
 //!   tex-reader [file.md]                 open a window (winit)
 //!   tex-reader --headless OUT [file.md]  no window: drive the real UI with
@@ -7,6 +9,8 @@
 //! Desktop controls: drag or wheel to scroll, Ctrl+wheel / + / - / 0 to zoom,
 //! click text or an equation to see what an AI would get. Trackpad pinch
 //! works where winit reports it.
+
+#![cfg_attr(target_os = "ios", allow(unused_imports))]
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -30,6 +34,7 @@ fn load(path: Option<&String>) -> (String, String) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(not(target_os = "ios"))]
     if args.first().map(String::as_str) == Some("--headless") {
         let out = args.get(1).cloned().unwrap_or_else(|| "screenshots".into());
         let (text, title) = load(args.get(2));
@@ -40,6 +45,7 @@ fn main() {
     reader_app::run(text, &title).expect("run app");
 }
 
+#[cfg(not(target_os = "ios"))]
 mod headless {
     use super::*;
     use slint::platform::software_renderer::{

@@ -1,0 +1,56 @@
+# Builds the iOS app on GitHub's macOS machines (free for public repos):
+# runs the tests, builds for the simulator and starts it there, and builds an
+# unsigned device app. Nothing is signed and no Apple account is used.
+name: iOS
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust targets
+        run: |
+          rustup update stable
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ios-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Tests (on the Mac itself)
+        run: cargo test --release --workspace
+
+      - name: Build for the iOS simulator
+        run: ios/build.sh sim
+
+      - name: Start it in a simulator and take a screenshot
+        run: ios/simulator-smoke.sh out/ios/sim/TeXReader.app out/ios/simulator.png
+
+      - name: Build for devices (unsigned)
+        run: ios/build.sh device
+
+      - name: Pack the simulator app
+        run: cd out/ios/sim && zip -qry ../TeXReader-simulator.app.zip TeXReader.app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tex-reader-ios
+          path: |
+            out/ios/TeXReader-simulator.app.zip
+            out/ios/TeXReader-unsigned.ipa
+            out/ios/simulator.png
+          if-no-files-found: error

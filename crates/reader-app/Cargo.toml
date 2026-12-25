@@ -22,7 +22,12 @@ slint = { version = "1.19.1", default-features = false, features = ["std", "comp
 # widgets with Skia here (this backend always uses the Skia renderer).
 slint = { version = "1.19.1", default-features = false, features = ["backend-android-activity-06"] }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(target_os = "ios")'.dependencies]
+# iOS: winit on UIKit. On iOS Slint's winit backend always draws with Skia
+# (Metal), so no renderer feature is chosen here.
+slint = { version = "1.19.1", default-features = false, features = ["backend-winit"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Desktop: winit window with Slint's CPU renderer, so it runs anywhere.
 slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "renderer-software", "software-renderer-systemfonts"] }
 
