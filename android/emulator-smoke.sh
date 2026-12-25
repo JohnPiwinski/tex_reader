@@ -118,14 +118,20 @@ for y in range(0, h, 4):
         ink += lum < 90
         paper += lum > 200
 print(f"{w}x{h}: {100 * paper / total:.1f}% light page, {100 * ink / total:.1f}% dark ink")
-# A coarse picture of the screen in the log: darker characters are darker.
+# A coarse picture of the screen in the log: each character is the average
+# brightness of a cell, darker characters are darker.
 ramp = "@%#*+=-:. "
-for y in range(0, h, h // 60):
-    r = rows[y]
+cw, ch = max(1, w // 45), max(1, h // 60)
+for cy in range(0, h - ch + 1, ch):
     line = ""
-    for x in range(0, w, w // 45):
-        lum = (r[x * bpp] * 299 + r[x * bpp + 1] * 587 + r[x * bpp + 2] * 114) // 1000
-        line += ramp[min(9, lum * 10 // 256)]
+    for cx in range(0, w - cw + 1, cw):
+        acc = n = 0
+        for y in range(cy, cy + ch, 3):
+            r = rows[y]
+            for x in range(cx, cx + cw, 3):
+                acc += (r[x * bpp] * 299 + r[x * bpp + 1] * 587 + r[x * bpp + 2] * 114) // 1000
+                n += 1
+        line += ramp[min(9, (acc // n) * 10 // 256)]
     print("|" + line + "|")
 if paper / total < 0.5 or not 0.005 < ink / total < 0.4:
     sys.exit("screenshot doesn't look like a page of text")
