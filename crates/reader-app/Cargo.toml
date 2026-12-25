@@ -38,7 +38,8 @@ slint-build = "1.19.1"
 [package.metadata.android]
 package = "org.example.texreader"
 apk_name = "tex-reader"
-build_targets = ["aarch64-linux-android"]
+# arm64 for phones; x86_64 so it also runs in the emulator on a PC.
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 
 [package.metadata.android.sdk]
 min_sdk_version = 26

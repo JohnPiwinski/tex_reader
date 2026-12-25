@@ -10,7 +10,8 @@
 //! click text or an equation to see what an AI would get. Trackpad pinch
 //! works where winit reports it.
 
-#![cfg_attr(target_os = "ios", allow(unused_imports))]
+// On Android the app is the library's `android_main`; this binary is unused.
+#![cfg_attr(any(target_os = "ios", target_os = "android"), allow(unused_imports, dead_code))]
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,9 +33,13 @@ fn load(path: Option<&String>) -> (String, String) {
     }
 }
 
+#[cfg(target_os = "android")]
+fn main() {}
+
+#[cfg(not(target_os = "android"))]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     if args.first().map(String::as_str) == Some("--headless") {
         let out = args.get(1).cloned().unwrap_or_else(|| "screenshots".into());
         let (text, title) = load(args.get(2));
@@ -45,7 +50,7 @@ fn main() {
     reader_app::run(text, &title).expect("run app");
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod headless {
     use super::*;
     use slint::platform::software_renderer::{

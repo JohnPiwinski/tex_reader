@@ -1,0 +1,87 @@
+#!/bin/bash
+# Install the APK in a fresh x86_64 Android emulator (no window), start it,
+# check it's still running after a while, save a screenshot and the log.
+#
+#   android/emulator-smoke.sh tex-reader.apk out/emulator.png
+set -euo pipefail
+apk="$1"
+shot="${2:-out/emulator.png}"
+pkg=org.example.texreader
+api=34
+image="system-images;android-$api;google_apis;x86_64"
+
+sdk="$ANDROID_HOME"
+sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
+yes | "$sdkmanager" --install "emulator" "platform-tools" "$image" >/dev/null
+echo no | "$avdmanager" create avd -n smoke -k "$image" -d pixel_6 --force
+
+"$sdk/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
+    -no-snapshot -camera-back none >/tmp/emulator.log 2>&1 &
+adb="$sdk/platform-tools/adb"
+"$adb" wait-for-device
+for _ in $(seq 1 120); do
+    [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+    sleep 5
+done
+echo "booted: $("$adb" shell getprop ro.build.version.release | tr -d '\r')"
+"$adb" shell input keyevent 82 || true   # dismiss the lock screen
+
+"$adb" install -r "$apk"
+"$adb" logcat -c
+"$adb" shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
+sleep 25
+mkdir -p "$(dirname "$shot")"
+"$adb" exec-out screencap -p > "$shot"
+"$adb" logcat -d > "$(dirname "$shot")/logcat.txt" || true
+
+pid=$("$adb" shell pidof "$pkg" | tr -d '\r' || true)
+echo "pid: ${pid:-none}"
+if [ -z "$pid" ]; then
+    echo "app is not running; last log lines:" >&2
+    grep -iE "texreader|rust|panic|FATAL|AndroidRuntime" "$(dirname "$shot")/logcat.txt" | tail -40 >&2 || true
+    exit 1
+fi
+echo "app is running; screenshot in $shot"
+python3 - "$shot" <<'PY'
+import sys, zlib, struct
+# Count light page vs dark ink pixels in the PNG (stdlib only).
+data = open(sys.argv[1], "rb").read()
+pos, chunks = 8, []
+w = h = 0
+while pos < len(data):
+    n, kind = struct.unpack(">I4s", data[pos:pos + 8])
+    body = data[pos + 8:pos + 8 + n]
+    if kind == b"IHDR":
+        w, h, depth, ctype = struct.unpack(">IIBB", body[:10])
+    elif kind == b"IDAT":
+        chunks.append(body)
+    pos += 12 + n
+raw = zlib.decompress(b"".join(chunks))
+bpp = 4 if ctype == 6 else 3
+stride = w * bpp
+rows, prev, i = [], bytearray(stride), 0
+for _ in range(h):
+    f = raw[i]; line = bytearray(raw[i + 1:i + 1 + stride]); i += 1 + stride
+    for x in range(stride):
+        a = line[x - bpp] if x >= bpp else 0
+        b = prev[x]; c = prev[x - bpp] if x >= bpp else 0
+        if f == 1: line[x] = (line[x] + a) & 255
+        elif f == 2: line[x] = (line[x] + b) & 255
+        elif f == 3: line[x] = (line[x] + (a + b) // 2) & 255
+        elif f == 4:
+            p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+            line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+    rows.append(line); prev = line
+ink = paper = total = 0
+for y in range(0, h, 4):
+    r = rows[y]
+    for x in range(0, w, 4):
+        lum = (r[x * bpp] * 299 + r[x * bpp + 1] * 587 + r[x * bpp + 2] * 114) // 1000
+        total += 1
+        ink += lum < 90
+        paper += lum > 200
+print(f"{w}x{h}: {100 * paper / total:.1f}% light page, {100 * ink / total:.1f}% dark ink")
+if paper / total < 0.5 or not 0.005 < ink / total < 0.4:
+    sys.exit("screenshot doesn't look like a page of text")
+PY
