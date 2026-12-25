@@ -13,7 +13,9 @@ image="system-images;android-$api;google_apis;x86_64"
 sdk="$ANDROID_HOME"
 sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
 avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
-yes | "$sdkmanager" --install "emulator" "platform-tools" "$image" >/dev/null
+# Answer the licence prompts. (Not `yes |`: with pipefail its broken pipe
+# fails the script.)
+printf 'y\n%.0s' $(seq 1 30) | "$sdkmanager" --install "emulator" "platform-tools" "$image" >/dev/null
 echo no | "$avdmanager" create avd -n smoke -k "$image" -d pixel_6 --force
 
 "$sdk/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
