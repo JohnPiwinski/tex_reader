@@ -55,12 +55,22 @@ echo "booted: $("$adb" shell getprop ro.build.version.release | tr -d '\r')"
 
 "$adb" install -r "$apk"
 "$adb" logcat -c
-"$adb" shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null
-sleep 25
+"$adb" shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+# Wait until our window has focus (the emulator has no GPU, so the first
+# start can be slow), then give it time to draw.
+for i in $(seq 1 40); do
+    focus=$("$adb" shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | tr -d '\r' || true)
+    case "$focus" in *"$pkg"*) break ;; esac
+    sleep 3
+done
+echo "focus after ${i} checks: $focus"
+sleep 15
 mkdir -p "$(dirname "$shot")"
 "$adb" exec-out screencap -p > "$shot"
 "$adb" logcat -d > "$(dirname "$shot")/logcat.txt" || true
 
+echo "--- app log ---"
+grep -iE "texreader|slint|rust|panic|ANR|FATAL|NativeActivity" "$(dirname "$shot")/logcat.txt" | tail -40 || true
 pid=$("$adb" shell pidof "$pkg" | tr -d '\r' || true)
 echo "pid: ${pid:-none}"
 if [ -z "$pid" ]; then
@@ -108,6 +118,15 @@ for y in range(0, h, 4):
         ink += lum < 90
         paper += lum > 200
 print(f"{w}x{h}: {100 * paper / total:.1f}% light page, {100 * ink / total:.1f}% dark ink")
+# A coarse picture of the screen in the log: darker characters are darker.
+ramp = "@%#*+=-:. "
+for y in range(0, h, h // 60):
+    r = rows[y]
+    line = ""
+    for x in range(0, w, w // 45):
+        lum = (r[x * bpp] * 299 + r[x * bpp + 1] * 587 + r[x * bpp + 2] * 114) // 1000
+        line += ramp[min(9, lum * 10 // 256)]
+    print("|" + line + "|")
 if paper / total < 0.5 or not 0.005 < ink / total < 0.4:
     sys.exit("screenshot doesn't look like a page of text")
 PY
