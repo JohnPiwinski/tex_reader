@@ -32,8 +32,9 @@ android_logger = "0.15"
 slint = { version = "1.19.1", default-features = false, features = ["backend-winit"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-# The browser: winit on a <canvas id="canvas">, drawn by the software renderer.
-slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "renderer-software"] }
+# The browser: winit on a <canvas id="canvas">, drawn with WebGL by FemtoVG.
+# (The software renderer's buffer doesn't follow the page's pixel ratio here.)
+slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "renderer-femtovg"] }
 wasm-bindgen = "0.2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))'.dependencies]

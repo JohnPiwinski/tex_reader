@@ -63,7 +63,7 @@ jobs:
           python3 -m http.server 8000 --directory site >/dev/null 2>&1 &
           mkdir -p /tmp/smoke && cd /tmp/smoke && npm init -y >/dev/null && npm i puppeteer-core@24 >/dev/null
           cp "$GITHUB_WORKSPACE/web/smoke.mjs" /tmp/smoke/
-          node /tmp/smoke/smoke.mjs http://localhost:8000/ "$GITHUB_WORKSPACE/web-shots"
+          node /tmp/smoke/smoke.mjs http://localhost:8000/ "$GITHUB_WORKSPACE/web-shots" "$GITHUB_WORKSPACE/tools/screen-check.py"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -71,6 +71,13 @@ jobs:
           name: web-demo-screens
           path: web-shots
           if-no-files-found: ignore
+
+      # Turns Pages on (source: GitHub Actions) if it isn't yet; this needs
+      # more rights than the workflow's token may have, so it can't fail the run.
+      - uses: actions/configure-pages@v5
+        continue-on-error: true
+        with:
+          enablement: true
 
       - uses: actions/upload-pages-artifact@v3
         with:

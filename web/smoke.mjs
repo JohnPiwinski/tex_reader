@@ -5,8 +5,9 @@
 //   node web/smoke.mjs http://localhost:8000/ out-dir
 import puppeteer from "puppeteer-core";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 
-const [url, out = "web-shots"] = process.argv.slice(2);
+const [url, out = "web-shots", checker = "tools/screen-check.py"] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
 const chrome = process.env.CHROME || "/usr/bin/google-chrome";
 const browser = await puppeteer.launch({
@@ -33,39 +34,17 @@ await page.goto(url, { waitUntil: "load" });
 await page.waitForSelector("#loading.done", { timeout: 120000 });
 console.log(`app started in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
-// Light/dark share of the canvas and a coarse picture of it.
+// Light/dark share of the screen and a coarse picture of it.
 async function look(name) {
   await new Promise((r) => setTimeout(r, 1500));
   await page.screenshot({ path: `${out}/${name}.png` });
-  const s = await page.evaluate(() => {
-    const c = document.getElementById("canvas");
-    // The software renderer draws with a 2D context; read it back.
-    const tmp = document.createElement("canvas");
-    tmp.width = c.width; tmp.height = c.height;
-    const g = tmp.getContext("2d");
-    g.drawImage(c, 0, 0);
-    const d = g.getImageData(0, 0, c.width, c.height).data;
-    let ink = 0, paper = 0, n = 0;
-    const lum = (i) => (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
-    for (let y = 0; y < c.height; y += 4) for (let x = 0; x < c.width; x += 4) {
-      const l = lum((y * c.width + x) * 4); n++;
-      if (l < 90) ink++; else if (l > 200) paper++;
-    }
-    const ramp = "@%#*+=-:. ", cols = 45, rows = 50, lines = [];
-    for (let r = 0; r < rows; r++) {
-      let line = "";
-      for (let q = 0; q < cols; q++) {
-        let acc = 0, k = 0;
-        for (let y = Math.floor(r * c.height / rows); y < (r + 1) * c.height / rows; y += 3)
-          for (let x = Math.floor(q * c.width / cols); x < (q + 1) * c.width / cols; x += 3) { acc += lum((y * c.width + x) * 4); k++; }
-        line += ramp[Math.min(9, Math.floor((acc / k) * 10 / 256))];
-      }
-      lines.push("|" + line + "|");
-    }
-    return { w: c.width, h: c.height, ink: ink / n, paper: paper / n, picture: lines.join("\n") };
-  });
-  console.log(`--- ${name}: ${s.w}x${s.h}, ${(100 * s.paper).toFixed(1)}% light, ${(100 * s.ink).toFixed(1)}% dark ink`);
-  console.log(s.picture);
+  const outp = execFileSync("python3", [checker, `${out}/${name}.png`], {
+    env: { ...process.env, SCREEN_CHECK_NO_FAIL: "1" },
+  }).toString();
+  const [, w, h, paper, ink] = outp.match(/(\d+)x(\d+): ([\d.]+)% light page, ([\d.]+)% dark ink/);
+  console.log(`--- ${name}`);
+  console.log(outp);
+  const s = { w: +w, h: +h, paper: paper / 100, ink: ink / 100 };
   return s;
 }
 
