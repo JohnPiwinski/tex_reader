@@ -44,8 +44,11 @@ print(f"{w}x{h}: {100 * paper / total:.1f}% light page, {100 * ink / total:.1f}%
 # A coarse picture of the screen in the log: each character is the average
 # brightness of a cell, darker characters are darker.
 ramp = "@%#*+=-:. "
-cw, ch = max(1, w // 45), max(1, h // 60)
-for cy in range(0, h - ch + 1, ch):
+# An optional second argument limits the picture to the top N pixel rows
+# (a close-up of a toolbar, say); the counts above are for the whole image.
+ph = min(h, int(sys.argv[2])) if len(sys.argv) > 2 else h
+cw, ch = max(1, w // 90 if len(sys.argv) > 2 else w // 45), max(1, ph // 30 if len(sys.argv) > 2 else h // 60)
+for cy in range(0, ph - ch + 1, ch):
     line = ""
     for cx in range(0, w - cw + 1, cw):
         acc = n = 0
