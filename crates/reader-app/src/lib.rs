@@ -929,6 +929,20 @@ pub fn run(source: String, title: &str) -> Result<(), slint::PlatformError> {
     let timer = connect(&ui, reader);
     #[cfg(target_arch = "wasm32")]
     {
+        let w = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(2500), move || {
+            if let Some(ui) = w.upgrade() {
+                let s = ui.window().size();
+                web::console_log(&format!(
+                    "window {}x{} px, scale {}, page area {}x{}",
+                    s.width,
+                    s.height,
+                    ui.window().scale_factor(),
+                    ui.get_page_width(),
+                    ui.get_page_height()
+                ));
+            }
+        });
         // In the browser run() returns at once and the page keeps running:
         // keep the window and its timer alive.
         let r = ui.run();

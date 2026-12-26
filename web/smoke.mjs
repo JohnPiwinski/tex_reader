@@ -50,6 +50,10 @@ async function look(name) {
 
 const tap = async (x, y) => { await page.mouse.click(x, y); };
 
+console.log("page:", JSON.stringify(await page.evaluate(() => {
+  const c = document.getElementById("canvas");
+  return { dpr: devicePixelRatio, cssW: c.clientWidth, cssH: c.clientHeight, w: c.width, h: c.height, inner: [innerWidth, innerHeight] };
+})));
 const open = await look("1-open");
 // A closer look at the toolbar: icons, title and zoom.
 console.log("--- toolbar, close up\n" + execFileSync("python3", [checker, `${out}/1-open.png`, "100"], {
