@@ -52,6 +52,13 @@ done
 [ "$booted" = 1 ] || fail "emulator didn't finish booting in 10 minutes"
 echo "booted: $("$adb" shell getprop ro.build.version.release | tr -d '\r')"
 "$adb" shell input keyevent 82 || true   # dismiss the lock screen
+# Window animations off: on the software-GPU emulator the window manager's
+# transition can stall ("never received commit callback"), leaving the
+# launcher in front of a started app.
+for k in window_animation_scale transition_animation_scale animator_duration_scale; do
+    "$adb" shell settings put global "$k" 0 || true
+done
+sleep 20   # let the launcher and system UI settle after boot
 
 "$adb" install -r "$apk"
 "$adb" logcat -c
@@ -63,12 +70,18 @@ launch() {
 launch
 # Wait until our window has focus (the emulator has no GPU, so the first
 # start can be slow), then give it time to draw. On a slow boot the launcher
-# can stay in front even though the app started, so launch again every 30 s.
+# can stay in front even though the app started, so restart it every 30 s.
 focused=0
 for i in $(seq 1 40); do
     focus=$("$adb" shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | tr -d '\r' || true)
     case "$focus" in *"$pkg"*) focused=1; break ;; esac
-    [ $((i % 10)) = 0 ] && { echo "no focus after $i checks ($focus); launching again"; launch; }
+    if [ $((i % 10)) = 0 ]; then
+        echo "no focus after $i checks ($focus); restarting the app"
+        "$adb" shell am force-stop "$pkg" || true
+        "$adb" shell input keyevent 3 || true   # home
+        sleep 3
+        launch
+    fi
     sleep 3
 done
 echo "focus after ${i} checks: $focus"
