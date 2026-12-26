@@ -50,9 +50,13 @@ async function look(name) {
 
 const tap = async (x, y) => { await page.mouse.click(x, y); };
 
-console.log("page:", JSON.stringify(await page.evaluate(() => {
+console.log("page:", JSON.stringify(await page.evaluate(async () => {
   const c = document.getElementById("canvas");
-  return { dpr: devicePixelRatio, cssW: c.clientWidth, cssH: c.clientHeight, w: c.width, h: c.height, inner: [innerWidth, innerHeight] };
+  const dpcb = await new Promise((res) => {
+    const ro = new ResizeObserver((e) => { ro.disconnect(); const s = e[0].devicePixelContentBoxSize; res(s ? [s[0].inlineSize, s[0].blockSize] : null); });
+    ro.observe(c);
+  });
+  return { dpr: devicePixelRatio, cssW: c.clientWidth, cssH: c.clientHeight, w: c.width, h: c.height, inner: [innerWidth, innerHeight], dpcb };
 })));
 const open = await look("1-open");
 // A closer look at the toolbar: icons, title and zoom.
@@ -72,6 +76,34 @@ if (Math.abs(toc.ink - open.ink) < 0.001 && Math.abs(toc.paper - open.paper) < 0
   problems.push("the contents button changed nothing on screen");
 
 await browser.close();
+
+// The same page in a browser whose screen really is 2x (no emulation):
+// is the app drawn at the right size there?
+{
+  const b2 = await puppeteer.launch({
+    executablePath: chrome, headless: true, defaultViewport: null,
+    args: ["--no-sandbox", "--enable-unsafe-swiftshader", "--force-device-scale-factor=2", "--window-size=412,860"],
+  });
+  const p2 = (await b2.pages())[0] || (await b2.newPage());
+  p2.on("console", (m) => console.log(`[2x console.${m.type()}] ${m.text()}`));
+  await p2.goto(url, { waitUntil: "load" });
+  await p2.waitForSelector("#loading.done", { timeout: 120000 });
+  await new Promise((r) => setTimeout(r, 3000));
+  console.log("2x page:", JSON.stringify(await p2.evaluate(async () => {
+    const c = document.getElementById("canvas");
+    const dpcb = await new Promise((res) => {
+      const ro = new ResizeObserver((e) => { ro.disconnect(); const s = e[0].devicePixelContentBoxSize; res(s ? [s[0].inlineSize, s[0].blockSize] : null); });
+      ro.observe(c);
+    });
+    return { dpr: devicePixelRatio, cssW: c.clientWidth, cssH: c.clientHeight, w: c.width, h: c.height, dpcb };
+  })));
+  await p2.screenshot({ path: `${out}/2x-open.png` });
+  console.log("--- 2x toolbar\n" + execFileSync("python3", [checker, `${out}/2x-open.png`, "100"], {
+    env: { ...process.env, SCREEN_CHECK_NO_FAIL: "1" },
+  }).toString());
+  await b2.close();
+}
+
 if (problems.length) {
   console.log("PROBLEMS:\n" + problems.join("\n"));
   process.exit(1);
