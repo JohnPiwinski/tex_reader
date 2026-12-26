@@ -92,3 +92,25 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Open the published site itself (not the local copy) and run the same check.
+  check-live:
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the live demo in headless Chrome
+        run: |
+          url="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
+          echo "checking $url"
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
+            [ "$code" = 200 ] && break
+            sleep 15
+          done
+          echo "HTTP $code"
+          curl -sI "${url}pkg/reader_app_bg.wasm" -H 'Accept-Encoding: gzip' | grep -iE "^HTTP|content-type|content-encoding|content-length"
+          mkdir -p /tmp/smoke && cd /tmp/smoke && npm init -y >/dev/null && npm i puppeteer-core@24 >/dev/null
+          cp "$GITHUB_WORKSPACE/web/smoke.mjs" /tmp/smoke/
+          node /tmp/smoke/smoke.mjs "$url" "$GITHUB_WORKSPACE/live-shots" "$GITHUB_WORKSPACE/tools/screen-check.py"
