@@ -26,7 +26,7 @@
 </div>
 <input id="file" type="file" accept=".md,.markdown,.mdown,.mkd,.txt,text/markdown,text/plain" hidden>
 <script type="module">
-  import init, { tex_reader_open } from "./pkg/reader_app.js";
+  import init, { tex_reader_open, tex_reader_resize } from "./pkg/reader_app.js";
 
   const file = document.getElementById("file");
   const loading = document.getElementById("loading");
@@ -50,14 +50,25 @@
     if (f) openFile(f);
   });
 
+  // Size the app to the browser window, in CSS pixels, now and on resize.
+  let started = false;
+  const fit = () => { if (started) tex_reader_resize(window.innerWidth, window.innerHeight); };
+  window.addEventListener("resize", fit);
+  const startUp = () => {
+    started = true;
+    loading.classList.add("done");
+    // The window appears on the next frames; size it once it's there.
+    for (const t of [0, 100, 500]) setTimeout(fit, t);
+  };
+
   try {
     await init();
-    loading.classList.add("done");
+    startUp();
   } catch (e) {
     // winit ends start-up by throwing to hand control to the browser; the
     // app is running if the canvas got a size.
     if (String(e).includes("Using exceptions for control flow")) {
-      loading.classList.add("done");
+      startUp();
     } else {
       document.getElementById("progress").innerHTML = '<span class="err"></span>';
       document.querySelector("#progress .err").textContent = "Couldn't start: " + e;

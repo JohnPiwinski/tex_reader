@@ -930,16 +930,15 @@ pub fn run(source: String, title: &str) -> Result<(), slint::PlatformError> {
     #[cfg(target_arch = "wasm32")]
     {
         let w = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(2500), move || {
+        web::on_resize(move |width, height| {
             if let Some(ui) = w.upgrade() {
+                ui.window().set_size(slint::LogicalSize::new(width, height));
                 let s = ui.window().size();
                 web::console_log(&format!(
-                    "window {}x{} px, scale {}, page area {}x{}",
+                    "window {width}x{height} css px = {}x{} device px at scale {}",
                     s.width,
                     s.height,
-                    ui.window().scale_factor(),
-                    ui.get_page_width(),
-                    ui.get_page_height()
+                    ui.window().scale_factor()
                 ));
             }
         });

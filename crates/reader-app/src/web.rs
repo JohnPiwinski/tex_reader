@@ -18,9 +18,28 @@ extern "C" {
 }
 
 type OpenFn = Box<dyn Fn(String, String)>;
+type ResizeFn = Box<dyn Fn(f32, f32)>;
 
 thread_local! {
     static ON_OPEN: RefCell<Option<OpenFn>> = const { RefCell::new(None) };
+    static ON_RESIZE: RefCell<Option<ResizeFn>> = const { RefCell::new(None) };
+}
+
+pub fn on_resize(f: impl Fn(f32, f32) + 'static) {
+    ON_RESIZE.with(|c| *c.borrow_mut() = Some(Box::new(f)));
+}
+
+/// Called by the page with the browser window's size in CSS pixels, at
+/// start and on every resize. (Left to itself, the window comes up sized in
+/// device pixels on a high-density screen, so everything is drawn twice as
+/// big.)
+#[wasm_bindgen]
+pub fn tex_reader_resize(width: f32, height: f32) {
+    ON_RESIZE.with(|c| {
+        if let Some(f) = c.borrow().as_ref() {
+            f(width, height);
+        }
+    });
 }
 
 pub fn pick_file() {
