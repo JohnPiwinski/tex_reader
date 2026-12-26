@@ -8,13 +8,19 @@
 # signed with that fixed key, so each new APK installs over the last one.
 # Otherwise a throwaway key is made in the run.
 #
-# Pushing a tag like v0.1.0 also publishes a GitHub release with the APK.
+# Pushing a tag like v0.1.0, or running the workflow by hand from the Actions
+# tab with a release tag filled in, also publishes a GitHub release with the APK.
 name: Android
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish a release with this tag, e.g. v0.1.0 (leave empty to only build)"
+        required: false
+        default: ""
 
 permissions:
   contents: write  # only used to publish a release on a v* tag
@@ -106,10 +112,10 @@ jobs:
           if-no-files-found: warn
 
       - name: Publish a release for a version tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           cp out/tex-reader.apk "out/tex-reader-$TAG.apk"
           cat > out/release-notes.md <<EOF
@@ -119,5 +125,6 @@ jobs:
 
           It contains arm64 (phones) and x86_64 (emulators) builds. The workflow started it in an Android 14 emulator and checked that it draws the page before publishing.
           EOF
-          gh release create "$TAG" "out/tex-reader-$TAG.apk" out/emulator.png \
+          case "$TAG" in v[0-9]*) ;; *) echo "release tag must look like v0.1.0"; exit 1;; esac
+          gh release create "$TAG" "out/tex-reader-$TAG.apk" out/emulator.png --target "$GITHUB_SHA" \
             --repo "$GITHUB_REPOSITORY" --title "TeX Reader $TAG" --notes-file out/release-notes.md
