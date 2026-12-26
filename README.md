@@ -20,7 +20,7 @@ These are screenshots of the real Slint UI at phone size (412 × 892 logical px 
 
 - **Works on desktop** (Linux tested), headless and windowed.
 - **iOS: builds and starts in the simulator**, on GitHub's macOS machines (see [iOS](#ios)). On the latest run it was still running in an iPhone 17 simulator (iOS 26.2) after 20 seconds, and its screenshot was 92% light page and 6% dark text, as a page of text should be. A real iPhone needs the app signed first.
-- **Android: not built yet.** The code has an Android entry point and `cargo apk` metadata, and the layout core type-checks for `aarch64-linux-android`. But no APK was built, because the machine this was written on can't reach Google's download server for the Android SDK and NDK. See [Building for Android](#building-for-android).
+- **Android: builds and runs in the emulator**, on GitHub's Linux machines (see [Building for Android](#building-for-android)). The signed APK is about 56 MB (arm64 and x86_64 in one file). On the latest run it installed on an Android 14 emulator, took the window focus, was still running after 15 seconds, and its screenshot was 93% light page and 4% dark text. It hasn't been tried on a real phone yet.
 - The AI hand-off is a stub. The panel shows the exact text that would be sent, with Copy and Send buttons. Send doesn't call anything.
 
 ## How zoom stays fast
@@ -70,12 +70,14 @@ crates/reader-core   the reading view: no UI toolkit, no platform code
   examples/bench.rs  the timings above
   examples/mitex_aliases.rs   finds LaTeX commands the prelude doesn't define
   examples/eqsheet.rs         renders a list of equations to one PNG
-crates/reader-app    the Slint app (Android + desktop)
+crates/reader-app    the Slint app (Android, iOS and desktop)
   ui/app.slint       toolbar, page area, AI context panel
   src/lib.rs         gestures, zoom anchoring, android_main
   src/main.rs        desktop and iOS entry point, --headless screenshot mode
 ios/                 .app bundling, simulator smoke test (used by the workflow)
 .github/workflows/ios.yml   iOS build on GitHub's macOS machines
+.github/workflows/android.yml   APK build and emulator test on GitHub's Linux machines
+android/             emulator smoke test (used by the workflow)
 samples/chapter.md   a homology chapter with ~120 equations
 samples/chapter4.md  a short cohomology chapter (the app bundles both)
 ```
@@ -98,12 +100,22 @@ Tests: `cargo test --release --workspace` (16 tests: the table of contents listi
 
 ## Building for Android
 
-This is the intended route. It is **untested**, because the toolchain couldn't be downloaded where this was written.
+Every push runs [`.github/workflows/android.yml`](.github/workflows/android.yml) on a GitHub-hosted Ubuntu machine (free for public repositories), which already has the Android SDK and NDK. It:
+
+1. installs JDK 17, the two Rust Android targets and `cargo-apk` 0.10,
+2. makes a throwaway debug signing key with `keytool` (no secrets are stored in the repository) and runs `cargo apk build --release --lib` in `crates/reader-app`,
+3. checks the APK's package name with `aapt2` and its signature with `apksigner`,
+4. starts an Android 14 emulator (x86_64, software GPU), installs the APK, launches it, and checks that it holds the window focus, is still running after 15 seconds, and that its screenshot looks like a page of text (`android/emulator-smoke.sh`, which also prints a rough text picture of the screen into the log),
+5. uploads the APK, the emulator screenshot and the log as the run's `tex-reader-android` artifact.
+
+To get the APK, open the latest green run under the repository's Actions tab, scroll to Artifacts and download `tex-reader-android` (a zip with `tex-reader.apk` inside). It is signed with a debug key, so Android will ask you to allow installing from an unknown source. Because each run makes a new key, a newer build won't install over an older one: uninstall the old one first.
+
+To build it yourself:
 
 1. Install the Android SDK with platform 34 or newer and build-tools 35 or newer, the NDK (r26 or newer), and JDK 17. Set `ANDROID_HOME` and `ANDROID_NDK_ROOT`.
-2. `rustup target add aarch64-linux-android`
+2. `rustup target add aarch64-linux-android x86_64-linux-android`
 3. `cargo install cargo-apk`
-4. `cd crates/reader-app && cargo apk build --release`, then `cargo apk run --release` with a phone connected.
+4. `cd crates/reader-app && cargo apk build --release --lib`, then `cargo apk run --release --lib` with a phone connected. Without a release key configured, set `CARGO_APK_RELEASE_KEYSTORE` and `CARGO_APK_RELEASE_KEYSTORE_PASSWORD` to a debug keystore, as the workflow does.
 
 The app opens the bundled sample chapters, since there's no file picker yet.
 
@@ -127,6 +139,9 @@ On iOS, Slint's winit backend draws with Skia on Metal; nothing iOS-specific is 
 
 ## Notes on Rust for Android, from building this
 
+- **The build itself was uneventful.** On a machine with the SDK and NDK, `cargo apk build` produced a working APK on the first try once the tools were in place; every problem along the way was in the CI scripts around the emulator, not in Rust. Building Typst, Parley, Skia and Slint for two Android targets took about 13 minutes on GitHub's machines (7 minutes for arm64, 6 for x86_64).
+- **`cargo apk` needs a little help.** `cargo-apk` 0.10 is run with `--lib` here, because the crate also has a desktop binary, and a `--release` build won't sign without a keystore, so CI makes a throwaway one. `cargo-apk` is in maintenance mode; `xbuild` and `cargo-ndk` plus Gradle are the alternatives.
+- **The APK is big.** About 56 MB for two architectures after stripping, mostly Typst (with its fonts) and Skia. One architecture per APK, or an Android App Bundle, would roughly halve what a phone downloads.
 - **Slint's Android backend still compiles Java.** Our code has none, but Slint's build script compiles a small Java helper (`SlintAndroidJavaHelper.java`) with `javac` and `d8`. So you still need a JDK and the SDK build tools. It also needs a recent `android.jar`: against API 23 (all that Ubuntu packages) it fails, because the helper uses `android.window`, which is API 33+. Slint's own build script warns that JDK 21 plus older build tools breaks the dex step.
 - **On Android, Slint always draws with Skia.** The Android backend depends on the Skia renderer (C++ through `skia-safe`), which downloads prebuilt Skia binaries or builds Skia from source. The pure Rust renderers (software, FemtoVG) that the desktop build uses aren't selectable there in 1.19.1.
 - **Even "pure Rust" crates need the NDK's C compiler.** Typst depends on `stacker`, which builds a small assembly file through `psm`. `cargo check --target aarch64-linux-android` stops without `aarch64-linux-android-clang`. A one-line wrapper around the system clang (`clang --target=aarch64-linux-android26`) was enough to type-check `reader-core` for Android. Linking needs the NDK's sysroot.
@@ -154,7 +169,7 @@ Known gaps: `\(...\)` and `\[...\]` delimiters aren't recognised yet (only `$` a
 - Text selection (a tap gives a word and its paragraph, not a range).
 - GPU drawing.
 - A file picker and a real AI call.
-- Testing on a real phone (iOS has only run in the simulator; Android hasn't been built).
+- Testing on a real phone (iOS has only run in the simulator, Android only in the emulator).
 
 ## Licences of the parts
 
