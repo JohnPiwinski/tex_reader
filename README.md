@@ -130,7 +130,7 @@ To build it yourself:
 3. `cargo install cargo-apk`
 4. `cd crates/reader-app && cargo apk build --release --lib`, then `cargo apk run --release --lib` with a phone connected. Without a release key configured, set `CARGO_APK_RELEASE_KEYSTORE` and `CARGO_APK_RELEASE_KEYSTORE_PASSWORD` to a debug keystore, as the workflow does.
 
-The app opens the bundled sample chapters until you open a file with 📂. The emulator test in the workflow also puts a Markdown file in Documents, turns on file access, and opens it through the file menu with taps.
+The app opens the bundled sample chapters until you open a file with 📂. The emulator test in the workflow also puts a Markdown file in Documents, turns on file access, and opens it through the file menu with taps on the screen (the last run did: folder button, Documents, the file).
 
 ## iOS
 
@@ -155,6 +155,7 @@ On iOS, Slint's winit backend draws with Skia on Metal; nothing iOS-specific is 
 - **The build itself was uneventful.** On a machine with the SDK and NDK, `cargo apk build` produced a working APK on the first try once the tools were in place; every problem along the way was in the CI scripts around the emulator, not in Rust. Building Typst, Parley, Skia and Slint for two Android targets took about 13 minutes on GitHub's machines (7 minutes for arm64, 6 for x86_64).
 - **`cargo apk` needs a little help.** `cargo-apk` 0.10 is run with `--lib` here, because the crate also has a desktop binary, and a `--release` build won't sign without a keystore, so CI makes a throwaway one. `cargo-apk` is in maintenance mode; `xbuild` and `cargo-ndk` plus Gradle are the alternatives.
 - **The APK is big.** About 56 MB for two architectures after stripping, mostly Typst (with its fonts) and Skia. One architecture per APK, or an Android App Bundle, would roughly halve what a phone downloads.
+- **Mind the status bar.** Slint draws the Android window edge to edge, so a toolbar at y = 0 sits under the status bar, which takes the taps. Slint's `Window.safe-area-insets` gives the size of the system bars; the layout here pads by it. Only tapping the toolbar in the emulator showed this.
 - **Slint's Android backend still compiles Java.** Our code has none, but Slint's build script compiles a small Java helper (`SlintAndroidJavaHelper.java`) with `javac` and `d8`. So you still need a JDK and the SDK build tools. It also needs a recent `android.jar`: against API 23 (all that Ubuntu packages) it fails, because the helper uses `android.window`, which is API 33+. Slint's own build script warns that JDK 21 plus older build tools breaks the dex step.
 - **On Android, Slint always draws with Skia.** The Android backend depends on the Skia renderer (C++ through `skia-safe`), which downloads prebuilt Skia binaries or builds Skia from source. The pure Rust renderers (software, FemtoVG) that the desktop build uses aren't selectable there in 1.19.1.
 - **Even "pure Rust" crates need the NDK's C compiler.** Typst depends on `stacker`, which builds a small assembly file through `psm`. `cargo check --target aarch64-linux-android` stops without `aarch64-linux-android-clang`. A one-line wrapper around the system clang (`clang --target=aarch64-linux-android26`) was enough to type-check `reader-core` for Android. Linking needs the NDK's sysroot.
