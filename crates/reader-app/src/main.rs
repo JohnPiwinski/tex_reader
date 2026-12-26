@@ -214,16 +214,19 @@ mod headless {
         frame("6-toc-sidebar");
 
         // Tap "Chapter 4" in the list (header 48 + rule 1, then rows of 50
-        // px for chapters and 40 px for the rest).
+        // px for chapters and 40 px for the rest, taller for wrapped titles).
         let target = reader
             .borrow()
             .outline
             .iter()
             .position(|e| e.title.starts_with("Chapter 4"))
             .unwrap();
-        let row_y: f32 = reader.borrow().outline[..target]
-            .iter()
-            .map(|e| if e.level == 1 { 50.0 } else { 40.0 })
+        let toc = ui.get_toc();
+        let row_y: f32 = (0..target)
+            .map(|i| {
+                let e = toc.row_data(i).unwrap();
+                (if e.level == 1 { 50.0 } else { 40.0f32 }).max(e.art_height + 10.0)
+            })
             .sum();
         tap(120.0, toolbar + 49.0 + row_y + 25.0);
         let now = reader.borrow().current_section();
@@ -292,6 +295,10 @@ mod headless {
             println!("opened from the menu: {}; menu open: {}", ui.get_doc_title(), ui.get_files_open());
             assert_eq!(ui.get_doc_title(), "chapter4");
             frame("13-opened-from-menu");
+
+            // Its contents: math in headings is typeset like the page.
+            tap(26.0, 24.0);
+            frame("14-contents-with-math");
         }
     }
 

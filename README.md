@@ -12,15 +12,15 @@ There is no Kotlin, Java, Swift or Objective-C in this repository. The Android e
 |---|---|---|---|
 | ![](docs/screenshots/6-toc-sidebar.png) | ![](docs/screenshots/7-jumped-to-chapter-4.png) | ![](docs/screenshots/8-settings.png) | ![](docs/screenshots/9-toc-fullscreen-dark.png) |
 
-| Selected blocks | Their Markdown | File menu | Opened from the menu |
+| Selected blocks | Their Markdown | File menu | Contents with math |
 |---|---|---|---|
-| ![](docs/screenshots/10-selected-blocks.png) | ![](docs/screenshots/11-selection-source.png) | ![](docs/screenshots/12-file-menu.png) | ![](docs/screenshots/13-opened-from-menu.png) |
+| ![](docs/screenshots/10-selected-blocks.png) | ![](docs/screenshots/11-selection-source.png) | ![](docs/screenshots/12-file-menu.png) | ![](docs/screenshots/14-contents-with-math.png) |
 
 **Selecting and copying.** Hold a finger on a block (a paragraph, heading, list item or display equation) for half a second to select it, then drag up or down without lifting to select every block in between; near the top or bottom edge the page scrolls. While anything is selected, a tap adds or removes one block. The bar at the top has **Copy**, which puts the selected blocks' Markdown on the clipboard exactly as it is in the file (neighbouring blocks come out as one stretch of the source, with headings, list markers and `$$` intact), **Source**, which shows that text, and ✕. On the desktop, Ctrl+C copies and Esc clears. A plain tap still shows the source of what you tapped, with a Copy button.
 
 **Opening files.** The 📂 button opens a file menu: folders and Markdown files (`.md`, `.markdown`, `.txt`), plus the bundled sample. Tap a folder to go in, "Up one folder" to go back, a file to open it. The app reopens the last file you opened. On Android it starts in the device's shared storage (what a file manager shows, with Documents and Download). Android 11 and later only let an app read non-media files there with "All files access": the menu has an **Allow access to files** button that opens that switch in Settings for TeX Reader, and the list appears once you turn it on and come back. On iOS the menu shows the app's own Documents folder, which the Files app lists under "On My iPhone" or "On My iPad" > TeX Reader, so you can copy files there. On the desktop it starts in the current folder.
 
-**Table of contents.** The ☰ button slides out a sidebar from the left listing every heading in the file: chapters, sections, subsections and subsubsections (and deeper), indented by level with a guide line per level. The section you're reading is highlighted. Tapping an entry jumps there and closes the list. The ⚙ settings menu has a switch to show the contents full screen instead of as a sidebar, and the dark mode switch. Math in headings shows as plain text in the list (`$(D^n, S^{n-1})$` becomes "(Dⁿ, Sⁿ⁻¹)").
+**Table of contents.** The ☰ button slides out a sidebar from the left listing every heading in the file: chapters, sections, subsections and subsubsections (and deeper), indented by level with a guide line per level. The section you're reading is highlighted. Tapping an entry jumps there and closes the list. The ⚙ settings menu has a switch to show the contents full screen instead of as a sidebar, and the dark mode switch. Each entry is typeset by the same engine as the page, so math in a heading is real math in the list (fractions, $\mathbb{RP}^n$, cup products), and long titles wrap instead of being cut off. The list's pictures are made once per document, theme and list width: all titles of one heading level go into one small document, so their equations cost one Typst compile per level.
 
 These are screenshots of the real Slint UI at phone size (412 × 892 logical px at 2.625×), produced by `tex-reader --headless`. The pinch was fed through the app's gesture callbacks; the drag, the long-press selection and the taps (on an equation, on ☰, on a contents entry, on ⚙, on 📂) went through Slint's own pointer events. The bundled sample is two chapters of algebraic topology.
 
@@ -106,7 +106,7 @@ Without a display:
 cargo run --release -p reader-app -- --headless out_dir [file.md]
 ```
 
-Tests: `cargo test --release --workspace` (18 tests: long-press selection and the Markdown it copies, the file menu's listing, the table of contents listing every heading level and jumping exactly even right after a zoom, heading math as plain text, dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
+Tests: `cargo test --release --workspace` (19 tests: contents entries typeset with their math and wrapped, long-press selection and the Markdown it copies, the file menu's listing, the table of contents listing every heading level and jumping exactly even right after a zoom, dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
 
 ## Building for Android
 

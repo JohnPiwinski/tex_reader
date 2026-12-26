@@ -415,6 +415,20 @@ impl Document {
         out
     }
 
+    /// A heading's own Markdown, without the `#`s (inline math kept).
+    pub fn heading_markdown(&self, block: usize) -> String {
+        let b = &self.blocks[block];
+        let src = self.source.get(b.src.clone()).unwrap_or("");
+        let line = src.lines().next().unwrap_or("").trim();
+        let line = line.trim_start_matches('#').trim();
+        // An ATX closing sequence: "## Title ##".
+        let line = match line.rfind(" #") {
+            Some(i) if line[i..].trim_start().chars().all(|c| c == '#') => line[..i].trim_end(),
+            _ => line,
+        };
+        line.to_string()
+    }
+
     /// The outline entry the reader is in at document y: the last heading
     /// at or above it. `None` before the first heading.
     pub fn section_at(

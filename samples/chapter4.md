@@ -31,17 +31,17 @@ $$(\varphi \smile \psi)(\sigma) = \varphi\big(\sigma|_{[v_0, \dots, v_k]}\big)\,
 
 The coboundary is a derivation: $\delta(\varphi \smile \psi) = \delta\varphi \smile \psi + (-1)^k \varphi \smile \delta\psi$. So the cup product passes to cohomology and makes $H^\bullet(X; R)$ a graded ring.
 
-#### Graded commutativity
+#### Graded commutativity: $\alpha \cup \beta = (-1)^{pq}\, \beta \cup \alpha$
 
 On cohomology classes, $\alpha \smile \beta = (-1)^{kl}\, \beta \smile \alpha$ for $\alpha \in H^k$, $\beta \in H^l$.
 
 ### Computations
 
-#### The torus
+#### The torus $T^2 = S^1 \times S^1$
 
 $H^\bullet(T^2; \mathbb{Z}) \cong \Lambda_{\mathbb{Z}}[\alpha, \beta]$ with $|\alpha| = |\beta| = 1$, so $\alpha \smile \beta$ generates $H^2$.
 
-#### Projective space
+#### Projective space $\mathbb{RP}^n$ with $\mathbb{Z}/2$ coefficients
 
 $H^\bullet(\mathbb{RP}^n; \mathbb{F}_2) \cong \mathbb{F}_2[\alpha]/(\alpha^{n+1})$ with $|\alpha| = 1$. Comparing cup products shows $\mathbb{RP}^3 \not\simeq \mathbb{RP}^2 \vee S^3$, although the two have the same homology.
 

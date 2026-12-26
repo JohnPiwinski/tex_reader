@@ -10,6 +10,10 @@ export struct TocEntry {
     level: int,
     // The section the reader is in now.
     current: bool,
+    // The title typeset like the page (math as math); empty if unavailable.
+    art: image,
+    art-width: length,
+    art-height: length,
 }
 
 // One row of the file menu.
@@ -126,7 +130,7 @@ component TocList inherits Rectangle {
         Rectangle { height: 1px; background: root.dark ? #3a3a3e : #e2e0da; }
         ListView {
             for e[i] in root.entries: Rectangle {
-                height: e.level == 1 ? 50px : 40px;
+                height: max(e.level == 1 ? 50px : 40px, e.art-height + 10px);
                 background: e.current ? (root.dark ? #2a3850 : #e4ecf9)
                     : row-touch.pressed ? (root.dark ? #2a2a2e : #efeee9) : transparent;
                 // One vertical guide line per level above this one.
@@ -136,7 +140,22 @@ component TocList inherits Rectangle {
                     height: parent.height;
                     background: root.dark ? #3a3a3e : #dcdad4;
                 }
-                Text {
+                // The title as typeset on the page, so math shows as math;
+                // long titles are cut off at the edge.
+                if e.art-width > 0: Rectangle {
+                    x: 16px + (e.level - 1) * 18px + (e.level > 1 ? 14px : 0px);
+                    width: parent.width - self.x - 12px;
+                    height: parent.height;
+                    clip: true;
+                    Image {
+                        x: 0px;
+                        y: (parent.height - self.height) / 2;
+                        width: e.art-width;
+                        height: e.art-height;
+                        source: e.art;
+                    }
+                }
+                if e.art-width == 0: Text {
                     x: 16px + (e.level - 1) * 18px + (e.level > 1 ? 14px : 0px);
                     width: parent.width - self.x - 12px;
                     height: parent.height;

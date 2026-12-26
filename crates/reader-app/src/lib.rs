@@ -77,6 +77,8 @@ pub struct Reader {
     /// Bumped whenever the selection changes, so the UI knows to update.
     pub selection_version: u64,
     dirty: bool,
+    /// What the contents list's pictures were last drawn for (theme, scale, width).
+    toc_key: Option<(bool, u32, u32)>,
     pub last_relayout_ms: f64,
     pub last_draw_ms: f64,
 }
@@ -105,6 +107,7 @@ impl Reader {
             sel_anchor: 0,
             selection_version: 0,
             dirty: true,
+            toc_key: None,
             last_relayout_ms: 0.0,
             last_draw_ms: 0.0,
         }
@@ -118,6 +121,7 @@ impl Reader {
         self.renderer = Renderer::new();
         self.renderer.set_theme(theme);
         self.scroll = 0.0;
+        self.toc_key = None;
         self.clear_selection();
         self.dirty = true;
     }
@@ -201,6 +205,91 @@ impl Reader {
             let first = self.outline.first()?;
             (self.doc.top_of(first.block) < self.scroll + self.view_height_units()).then_some(0)
         })
+    }
+
+    /// Pictures of the table of contents entries, typeset like the page
+    /// (so math in headings is real math): one per outline entry, as
+    /// (pixels, logical width, logical height), or None if a title didn't
+    /// come out as one line of text.
+    pub fn toc_pictures(
+        &mut self,
+        dpr: f32,
+        list_width: f32,
+    ) -> Option<Vec<(SharedPixelBuffer<Rgba8Pixel>, f32, f32)>> {
+        // Titles as Markdown paragraphs: chapters and sections bold.
+        let titles: Vec<String> = self
+            .outline
+            .iter()
+            .map(|e| {
+                let t = self.doc.heading_markdown(e.block);
+                // Keep "- x", "> x", "1. x" from turning into lists or quotes.
+                let t = match t.chars().next() {
+                    Some(c) if "-+*>#|=".contains(c) => format!("\\{t}"),
+                    _ => t,
+                };
+                let t = escape_list_number(&t);
+                if e.level <= 2 { format!("**{t}**") } else { t }
+            })
+            .collect();
+        let mut out: Vec<Option<(SharedPixelBuffer<Rgba8Pixel>, f32, f32)>> =
+            vec![None; self.outline.len()];
+        let base = self.renderer.theme();
+        let mut renderer = Renderer::new();
+        // One small document per heading level (they share a font size and
+        // an indent, so a line width): one Typst compile each.
+        let mut levels: Vec<u8> = self.outline.iter().map(|e| e.level).collect();
+        levels.sort_unstable();
+        levels.dedup();
+        for level in levels {
+            let idx: Vec<usize> = (0..self.outline.len())
+                .filter(|&i| self.outline[i].level == level)
+                .collect();
+            let size = match level {
+                1 => 16.0,
+                2 => 15.0,
+                3 => 14.0,
+                _ => 13.0,
+            };
+            let unit = size / 16.0; // logical px per layout unit
+            let avail = (list_width - toc_text_x(level) - 20.0).max(60.0);
+            let src: Vec<&str> = idx.iter().map(|&i| titles[i].as_str()).collect();
+            let mini = Document::new(&mut self.engine, src.join("\n\n"), avail / unit);
+            if mini.blocks.len() != idx.len() {
+                return None;
+            }
+            let mut theme = base;
+            theme.background = [0, 0, 0, 0];
+            if level >= 4 {
+                theme.text = base.marker;
+            }
+            renderer.set_theme(theme);
+            for (k, &i) in idx.iter().enumerate() {
+                let b = &mini.blocks[k];
+                let width = b.layout.as_ref().map(|l| l.width()).unwrap_or(0.0);
+                let (ox, oy) = mini.content_origin(k);
+                let s = unit * dpr;
+                let w = ((ox + width + 2.0) * s).ceil().max(1.0) as u32;
+                let h = ((b.height + 4.0) * s).ceil().max(1.0) as u32;
+                let mut canvas = tiny_skia::Pixmap::new(w, h)?;
+                let vp = Viewport { scroll_y: oy - 2.0, px_per_unit: s, interactive: false };
+                renderer.render(&mini, &mut canvas, vp);
+                let x0 = ((ox - 1.0) * s).floor().clamp(0.0, w as f32 - 1.0) as u32;
+                let crop = canvas.clone_rect(tiny_skia::IntRect::from_xywh(x0 as i32, 0, w - x0, h)?)?;
+                // Slint wants straight alpha; tiny-skia keeps premultiplied.
+                let mut px = crop.data().to_vec();
+                for p in px.chunks_exact_mut(4) {
+                    let a = p[3] as u32;
+                    if a > 0 && a < 255 {
+                        for c in &mut p[..3] {
+                            *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                        }
+                    }
+                }
+                let buf = SharedPixelBuffer::clone_from_slice(&px, crop.width(), crop.height());
+                out[i] = Some((buf, crop.width() as f32 / dpr, crop.height() as f32 / dpr));
+            }
+        }
+        out.into_iter().collect()
     }
 
     pub fn set_dark(&mut self, dark: bool) {
@@ -535,7 +624,6 @@ fn show_document(ui: &AppWindow, reader: &Rc<RefCell<Reader>>, text: String, tit
     r.open(text);
     ui.set_doc_title(title.into());
     ui.set_panel_open(false);
-    set_toc(ui, &r);
     log::info!("opened {title}: {} blocks, {} equations", r.doc.blocks.len(), r.doc.equations.len());
 }
 
@@ -581,7 +669,6 @@ pub fn connect(ui: &AppWindow, reader: Rc<RefCell<Reader>>) -> slint::Timer {
             ui.set_toc_open(false);
         }
     });
-    set_toc(ui, &reader.borrow());
 
     let menu = Rc::new(RefCell::new(FileMenu {
         dir: files::last_file()
@@ -679,6 +766,10 @@ pub fn tick_ui(ui: &AppWindow, reader: &Rc<RefCell<Reader>>, dt: f32) {
     let dpr = ui.window().scale_factor();
     r.resize((ui.get_page_width(), ui.get_page_height()), dpr);
     r.set_dark(ui.get_dark());
+    let key = Some((ui.get_dark(), (dpr * 100.0).round() as u32, toc_width(ui).round() as u32));
+    if r.toc_key != key {
+        set_toc(ui, &mut r);
+    }
     let version = r.selection_version;
     let redraw = r.tick(dt);
     if r.selection_version != version || ui.get_selection_count() as usize != r.selection().len() {
@@ -695,18 +786,56 @@ pub fn tick_ui(ui: &AppWindow, reader: &Rc<RefCell<Reader>>, dt: f32) {
     }
 }
 
-/// Fill the table of contents from the document's headings.
-pub fn set_toc(ui: &AppWindow, r: &Reader) {
+/// Where a contents entry's text starts (logical px), as in app.slint.
+fn toc_text_x(level: u8) -> f32 {
+    16.0 + (level as f32 - 1.0) * 18.0 + if level > 1 { 14.0 } else { 0.0 }
+}
+
+/// Width of the contents list (logical px), as in app.slint.
+fn toc_width(ui: &AppWindow) -> f32 {
+    let w = ui.get_page_width();
+    if ui.get_toc_fullscreen() { w } else { w.min(330.0).min(w * 0.86) }
+}
+
+/// "1. Intro" or "2) Intro" would start a list: escape the dot.
+fn escape_list_number(t: &str) -> String {
+    let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
+    match t[digits..].chars().next() {
+        Some(c @ ('.' | ')')) if digits > 0 && t[digits + 1..].starts_with(' ') => {
+            format!("{}\\{c}{}", &t[..digits], &t[digits + 1..])
+        }
+        _ => t.to_string(),
+    }
+}
+
+/// Fill the table of contents from the document's headings, with each
+/// title typeset like the page (math included). Plain text if that fails.
+pub fn set_toc(ui: &AppWindow, r: &mut Reader) {
+    let dpr = ui.window().scale_factor();
+    let width = toc_width(ui);
+    let pictures = r.toc_pictures(dpr, width);
+    let current = r.current_section();
     let entries: Vec<TocEntry> = r
         .outline
         .iter()
-        .map(|e| TocEntry {
-            title: e.title.clone().into(),
-            level: e.level as i32,
-            current: false,
+        .enumerate()
+        .map(|(i, e)| {
+            let (art, w, h) = match pictures.as_ref().and_then(|p| p.get(i)) {
+                Some((buf, w, h)) => (slint::Image::from_rgba8(buf.clone()), *w, *h),
+                None => (slint::Image::default(), 0.0, 0.0),
+            };
+            TocEntry {
+                title: e.title.clone().into(),
+                level: e.level as i32,
+                current: Some(i) == current,
+                art,
+                art_width: w,
+                art_height: h,
+            }
         })
         .collect();
     ui.set_toc(ModelRc::new(VecModel::from(entries)));
+    r.toc_key = Some((r.renderer.theme().dark, (dpr * 100.0).round() as u32, width.round() as u32));
 }
 
 /// Highlight the section being read; touches only rows that change.
@@ -864,6 +993,21 @@ mod tests {
         assert!(r.selection().is_empty());
         r.pointer_down(30.0, 30.0);
         assert!(r.pointer_up(30.0, 30.0).is_some(), "taps open the panel again");
+    }
+
+    #[test]
+    fn contents_entries_are_typeset_with_their_math() {
+        let mut r = Reader::new(SAMPLE.to_string(), (400.0, 700.0), 2.0);
+        let i = r.outline.iter().position(|e| e.title.starts_with("The pair")).unwrap();
+        assert_eq!(r.doc.heading_markdown(r.outline[i].block), "The pair $(D^n, S^{n-1})$");
+        let pics = r.toc_pictures(2.0, 330.0).expect("every title typeset");
+        assert_eq!(pics.len(), r.outline.len());
+        // A long title wraps to two lines in a narrow list.
+        let long = r.outline.iter().position(|e| e.title.starts_with("Projective space")).unwrap();
+        let one_line = pics[i].2;
+        assert!(pics[long].2 > one_line * 1.5, "{} vs {}", pics[long].2, one_line);
+        assert!(pics.iter().all(|p| p.1 <= 330.0));
+        assert_eq!(escape_list_number("1. Intro"), "1\\. Intro");
     }
 
     #[test]
