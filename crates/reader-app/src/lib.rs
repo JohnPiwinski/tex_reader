@@ -997,6 +997,31 @@ pub fn run(source: String, title: &str) -> Result<(), slint::PlatformError> {
         (size.width, size.height),
         ui.window().scale_factor(),
     )));
+    #[cfg(target_arch = "wasm32")]
+    {
+        // For the page's self-check: once laid out, report whether every
+        // display equation is at full size (as tall as typeset).
+        let r = reader.clone();
+        slint::Timer::single_shot(Duration::from_millis(3000), move || {
+            let r = r.borrow();
+            let d = &r.doc;
+            let (mut n, mut bad) = (0, 0);
+            for b in &d.blocks {
+                if let reader_core::markdown::BlockKind::DisplayMath(id) = b.kind
+                    && let Ok(eq) = &d.equations[id].typeset
+                {
+                    n += 1;
+                    if b.fit_scale != 1.0 || (b.height - eq.height).abs() > 1e-3 {
+                        bad += 1;
+                    }
+                }
+            }
+            web::console_log(&format!(
+                "display math: {n} equations, {bad} not at full size (zoom {:.2}, column {:.0})",
+                r.zoom, d.width
+            ));
+        });
+    }
     let timer = connect(&ui, reader);
     #[cfg(target_arch = "wasm32")]
     {

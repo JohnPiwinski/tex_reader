@@ -21,8 +21,10 @@ const browser = await puppeteer.launch({
 const page = (await browser.pages())[0] || (await browser.newPage());
 const problems = [];
 let sizes = null;
+let displayReport = null;
 page.on("console", (m) => {
   const t = m.text();
+  if (t.startsWith("display math:")) displayReport = t;
   const sz = t.match(/window ([\d.]+)x([\d.]+) css px = (\d+)x(\d+) device px at scale ([\d.]+)/);
   if (sz) sizes = sz.slice(1).map(Number);
   console.log(`[console.${m.type()}] ${t}`);
@@ -63,6 +65,9 @@ console.log("page:", JSON.stringify(await page.evaluate(async () => {
   });
   return { dpr: devicePixelRatio, cssW: c.clientWidth, cssH: c.clientHeight, w: c.width, h: c.height, inner: [innerWidth, innerHeight], dpcb };
 })));
+await new Promise((r) => setTimeout(r, 3500));
+if (!displayReport) problems.push("no display-math report from the app");
+else if (!/ 0 not at full size/.test(displayReport)) problems.push(displayReport);
 const open = await look("1-open");
 if (!sizes) problems.push("the app never reported its window size");
 else if (Math.abs(sizes[0] * sizes[4] - sizes[2]) > 2) problems.push(`window drawn at the wrong scale: ${sizes}`);
