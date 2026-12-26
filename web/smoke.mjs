@@ -10,16 +10,21 @@ import { execFileSync } from "node:child_process";
 const [url, out = "web-shots", checker = "tools/screen-check.py"] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
 const chrome = process.env.CHROME || "/usr/bin/google-chrome";
+// A real 2x screen (not puppeteer's emulated one, whose resize observer
+// reports CSS pixels as device pixels and makes the app draw at 2x size).
 const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: true,
-  args: ["--no-sandbox", "--enable-unsafe-swiftshader"],
+  defaultViewport: null,
+  args: ["--no-sandbox", "--enable-unsafe-swiftshader", "--force-device-scale-factor=2", "--window-size=412,860"],
 });
-const page = await browser.newPage();
-await page.setViewport({ width: 412, height: 860, deviceScaleFactor: 2 });
+const page = (await browser.pages())[0] || (await browser.newPage());
 const problems = [];
+let sizes = null;
 page.on("console", (m) => {
   const t = m.text();
+  const sz = t.match(/window ([\d.]+)x([\d.]+) css px = (\d+)x(\d+) device px at scale ([\d.]+)/);
+  if (sz) sizes = sz.slice(1).map(Number);
   console.log(`[console.${m.type()}] ${t}`);
   if (m.type() === "error" && !t.includes("Using exceptions for control flow")) problems.push(t);
 });
@@ -59,8 +64,10 @@ console.log("page:", JSON.stringify(await page.evaluate(async () => {
   return { dpr: devicePixelRatio, cssW: c.clientWidth, cssH: c.clientHeight, w: c.width, h: c.height, inner: [innerWidth, innerHeight], dpcb };
 })));
 const open = await look("1-open");
+if (!sizes) problems.push("the app never reported its window size");
+else if (Math.abs(sizes[0] * sizes[4] - sizes[2]) > 2) problems.push(`window drawn at the wrong scale: ${sizes}`);
 // A closer look at the toolbar: icons, title and zoom.
-console.log("--- toolbar, close up\n" + execFileSync("python3", [checker, `${out}/1-open.png`, "100"], {
+console.log("--- toolbar, close up\n" + execFileSync("python3", [checker, `${out}/1-open.png`, "110"], {
   env: { ...process.env, SCREEN_CHECK_NO_FAIL: "1" },
 }).toString());
 if (open.paper < 0.5 || !(open.ink > 0.005 && open.ink < 0.4)) problems.push("the page doesn't look like text");
@@ -76,33 +83,6 @@ if (Math.abs(toc.ink - open.ink) < 0.001 && Math.abs(toc.paper - open.paper) < 0
   problems.push("the contents button changed nothing on screen");
 
 await browser.close();
-
-// The same page in a browser whose screen really is 2x (no emulation):
-// is the app drawn at the right size there?
-{
-  const b2 = await puppeteer.launch({
-    executablePath: chrome, headless: true, defaultViewport: null,
-    args: ["--no-sandbox", "--enable-unsafe-swiftshader", "--force-device-scale-factor=2", "--window-size=412,860"],
-  });
-  const p2 = (await b2.pages())[0] || (await b2.newPage());
-  p2.on("console", (m) => console.log(`[2x console.${m.type()}] ${m.text()}`));
-  await p2.goto(url, { waitUntil: "load" });
-  await p2.waitForSelector("#loading.done", { timeout: 120000 });
-  await new Promise((r) => setTimeout(r, 3000));
-  console.log("2x page:", JSON.stringify(await p2.evaluate(async () => {
-    const c = document.getElementById("canvas");
-    const dpcb = await new Promise((res) => {
-      const ro = new ResizeObserver((e) => { ro.disconnect(); const s = e[0].devicePixelContentBoxSize; res(s ? [s[0].inlineSize, s[0].blockSize] : null); });
-      ro.observe(c);
-    });
-    return { dpr: devicePixelRatio, cssW: c.clientWidth, cssH: c.clientHeight, w: c.width, h: c.height, dpcb };
-  })));
-  await p2.screenshot({ path: `${out}/2x-open.png` });
-  console.log("--- 2x toolbar\n" + execFileSync("python3", [checker, `${out}/2x-open.png`, "100"], {
-    env: { ...process.env, SCREEN_CHECK_NO_FAIL: "1" },
-  }).toString());
-  await b2.close();
-}
 
 if (problems.length) {
   console.log("PROBLEMS:\n" + problems.join("\n"));
