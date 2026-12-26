@@ -10,6 +10,7 @@ parley = "0.14"
 pulldown-cmark = "0.13"
 tiny-skia = "0.12"
 ttf-parser = "0.25.1"
+web-time = "1"
 typst = "0.15.1"
 typst-assets = { version = "0.15.1", features = ["fonts"] }
 typst-layout = "0.15.1"

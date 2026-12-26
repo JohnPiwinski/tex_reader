@@ -4749,6 +4749,8 @@ dependencies = [
  "slint",
  "slint-build",
  "tiny-skia 0.12.0",
+ "wasm-bindgen",
+ "web-time",
 ]
 
 [[package]]
@@ -4766,6 +4768,7 @@ dependencies = [
  "typst-assets",
  "typst-layout",
  "typst-render",
+ "web-time",
 ]
 
 [[package]]

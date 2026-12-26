@@ -1,5 +1,7 @@
 # TeX Reader
 
+**Live demo: [johnpiwinski.github.io/tex_reader](https://johnpiwinski.github.io/tex_reader/)** (runs in the browser; rebuilt on every push)
+
 A prototype reader for Markdown with LaTeX math, written entirely in Rust, for Android and iOS. Text reflows like a web page. Pinch to zoom makes the text bigger and re-wraps it to the screen, the way Ctrl +/- does on a MathJax page. Tapping a paragraph or an equation shows its source (the paragraph's Markdown, or the equation's LaTeX), and you can select whole blocks and copy their Markdown, for example to paste into an AI chat. A file menu opens Markdown files from the device.
 
 There is no Kotlin, Java, Swift or Objective-C in this repository. The Android entry point is a Rust `android_main` (NativeActivity); on iOS the app is a plain Rust `main` running Slint on UIKit.
@@ -24,9 +26,25 @@ There is no Kotlin, Java, Swift or Objective-C in this repository. The Android e
 
 These are screenshots of the real Slint UI at phone size (412 × 892 logical px at 2.625×), produced by `tex-reader --headless`. The pinch was fed through the app's gesture callbacks; the drag, the long-press selection and the taps (on an equation, on ☰, on a contents entry, on ⚙, on 📂) went through Slint's own pointer events. The bundled sample is two chapters of algebraic topology.
 
+## Try it in a browser
+
+The [live demo](https://johnpiwinski.github.io/tex_reader/) is rebuilt from `main` on every push by [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+
+It's the same Rust as the phone app, compiled to WebAssembly, with Slint drawing into a `<canvas>` with its software renderer. Pinch works on a touch screen; with a mouse, drag to scroll and Ctrl+wheel (or the + and − buttons) to zoom. The file menu opens a Markdown file from your computer or tablet through the browser's file picker, and dropping a file on the page opens it too; the file stays in the browser. Copy writes to the clipboard. The first visit downloads about 20 MB (most of it the math fonts and Typst); the browser keeps it after that.
+
+Before publishing, the workflow opens the built page in headless Chrome and checks that the reader draws a page of text and that the contents and file-menu buttons change the screen (`web/smoke.mjs`). To build it yourself:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131   # the version in Cargo.lock
+cargo build --release --target wasm32-unknown-unknown --lib -p reader-app
+wasm-bindgen --target web --no-typescript --out-dir site/pkg target/wasm32-unknown-unknown/release/reader_app.wasm
+cp web/index.html site/ && python3 -m http.server --directory site
+```
+
 ## Status
 
-- **Works on desktop** (Linux tested), headless and windowed.
+- **Works on desktop** (Linux tested), headless and windowed, and in the browser (see above).
 - **iOS: builds and starts in the simulator**, on GitHub's macOS machines (see [iOS](#ios)). On the latest run it was still running in an iPhone 17 simulator (iOS 26.2) after 20 seconds, and its screenshot was 92% light page and 6% dark text, as a page of text should be. A real iPhone needs the app signed first.
 - **Android: builds and runs in the emulator**, on GitHub's Linux machines (see [Building for Android](#building-for-android)). The signed APK is about 56 MB (arm64 and x86_64 in one file). On the latest run it installed on an Android 14 emulator, took the window focus, was still running after 15 seconds, and its screenshot was 93% light page and 4% dark text. It hasn't been tried on a real phone yet.
 - There's no AI in the app: selecting and copying is how text gets out.
@@ -83,10 +101,13 @@ crates/reader-app    the Slint app (Android, iOS and desktop)
   src/lib.rs         gestures, selection, zoom anchoring, android_main
   src/files.rs       folder listing, last-file memory
   src/platform.rs    Android file-access permission through JNI
+  src/web.rs         browser start-up, file picker, clipboard
   src/main.rs        desktop and iOS entry point, --headless screenshot mode
 ios/                 .app bundling, simulator smoke test (used by the workflow)
 .github/workflows/ios.yml   iOS build on GitHub's macOS machines
 .github/workflows/android.yml   APK build and emulator test on GitHub's Linux machines
+.github/workflows/pages.yml     web build, headless-Chrome check, GitHub Pages
+web/                 the demo page and its browser check
 android/             emulator smoke test (used by the workflow)
 samples/chapter.md   a homology chapter with ~120 equations
 samples/chapter4.md  a short cohomology chapter (the app bundles both)

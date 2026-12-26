@@ -16,6 +16,7 @@ path = "src/main.rs"
 reader-core = { path = "../reader-core" }
 tiny-skia = "0.12"
 log = "0.4"
+web-time = "1"
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "accessibility"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -30,7 +31,12 @@ android_logger = "0.15"
 # (Metal), so no renderer feature is chosen here.
 slint = { version = "1.19.1", default-features = false, features = ["backend-winit"] }
 
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The browser: winit on a <canvas id="canvas">, drawn by the software renderer.
+slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "renderer-software"] }
+wasm-bindgen = "0.2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))'.dependencies]
 # Desktop: winit window with Slint's CPU renderer, so it runs anywhere.
 slint = { version = "1.19.1", default-features = false, features = ["backend-winit", "renderer-software", "software-renderer-systemfonts"] }
 

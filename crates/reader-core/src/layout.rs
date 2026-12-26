@@ -162,7 +162,7 @@ pub struct Timings {
     pub failed_equations: usize,
 }
 
-fn ms(t: std::time::Instant) -> f64 {
+fn ms(t: web_time::Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
 
@@ -171,11 +171,11 @@ impl Document {
     /// column width in layout units.
     pub fn new(engine: &mut Engine, source: String, width: f32) -> Self {
         let mut timings = Timings::default();
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let parsed = markdown::parse(&source);
         timings.parse_ms = ms(t);
 
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let reqs: Vec<EqRequest> = parsed
             .equations
             .iter()
@@ -201,7 +201,7 @@ impl Document {
             })
             .collect();
 
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let blocks = shape_blocks(engine, &parsed, &equations);
         timings.shape_ms = ms(t);
 

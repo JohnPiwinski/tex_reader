@@ -5,7 +5,9 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// std's Instant panics in the browser; web-time is std's on other platforms.
+use web_time::Instant;
 
 use reader_core::layout::PAGE_PADDING;
 use reader_core::{Document, Engine, Hit, HitKind, OutlineEntry, Renderer, Theme, Viewport};
@@ -16,6 +18,8 @@ slint::include_modules!();
 pub mod files;
 #[cfg(target_os = "android")]
 mod platform;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 use std::path::PathBuf;
 
@@ -583,6 +587,18 @@ fn refresh_file_menu(ui: &AppWindow, m: &mut FileMenu) {
         rows.push((kind, path));
     };
     push(&mut m.rows, 3, SAMPLE_TITLE.into(), PathBuf::new());
+    #[cfg(target_arch = "wasm32")]
+    {
+        // The browser has no folders to browse: offer its file picker.
+        push(&mut m.rows, 4, "Open a Markdown file from this device".into(), PathBuf::new());
+        ui.set_files_folder("Files stay in your browser; nothing is uploaded.".into());
+        ui.set_files_need_access(false);
+        ui.set_files_note("".into());
+        m.waiting_for_access = false;
+        ui.set_files(ModelRc::new(VecModel::from(entries)));
+        return;
+    }
+    #[allow(unreachable_code)]
     ui.set_files_folder(m.dir.to_string_lossy().into_owned().into());
     m.waiting_for_access = !has_file_access();
     if m.waiting_for_access {
@@ -702,6 +718,10 @@ pub fn connect(ui: &AppWindow, reader: Rc<RefCell<Reader>>) -> slint::Timer {
                 show_document(&ui, &r, SAMPLE.to_string(), SAMPLE_TITLE);
                 ui.set_files_open(false);
             }
+            4 => {
+                #[cfg(target_arch = "wasm32")]
+                web::pick_file();
+            }
             _ => match files::read(&path) {
                 Ok((text, title)) => {
                     show_document(&ui, &r, text, &title);
@@ -712,6 +732,26 @@ pub fn connect(ui: &AppWindow, reader: Rc<RefCell<Reader>>) -> slint::Timer {
             },
         }
     });
+    ui.on_copied(move |_text| {
+        #[cfg(target_arch = "wasm32")]
+        web::copy_to_clipboard(&_text);
+    });
+    #[cfg(target_arch = "wasm32")]
+    {
+        // The browser's file picker hands the chosen file back here.
+        let w = weak.clone();
+        let r = reader.clone();
+        web::on_file_opened(move |name, text| {
+            if let Some(ui) = w.upgrade() {
+                let title = std::path::Path::new(&name)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or(name);
+                show_document(&ui, &r, text, &title);
+                ui.set_files_open(false);
+            }
+        });
+    }
     ui.on_request_file_access(move || {
         #[cfg(target_os = "android")]
         platform::request_file_access();
@@ -884,8 +924,22 @@ pub fn run(source: String, title: &str) -> Result<(), slint::PlatformError> {
         (size.width, size.height),
         ui.window().scale_factor(),
     )));
-    let _timer = connect(&ui, reader);
-    ui.run()
+    let timer = connect(&ui, reader);
+    #[cfg(target_arch = "wasm32")]
+    {
+        // In the browser run() returns at once and the page keeps running:
+        // keep the window and its timer alive.
+        let r = ui.run();
+        std::mem::forget(timer);
+        std::mem::forget(ui);
+        return r;
+    }
+    #[allow(unreachable_code)]
+    {
+        let r = ui.run();
+        drop(timer);
+        r
+    }
 }
 
 #[cfg(target_os = "android")]

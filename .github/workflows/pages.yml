@@ -1,0 +1,87 @@
+# Builds the reader for the browser (WebAssembly) and publishes it to
+# GitHub Pages on every push to main. Before publishing, it opens the built
+# page in headless Chrome and checks that the reader draws and its buttons
+# respond (web/smoke.mjs).
+name: Web demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust for the browser
+        run: |
+          rustup update stable
+          rustup target add wasm32-unknown-unknown
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            target
+          key: wasm-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: wasm-bindgen (same version as in Cargo.lock)
+        run: |
+          v=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')
+          if ! wasm-bindgen --version 2>/dev/null | grep -q "$v"; then
+            cargo install wasm-bindgen-cli --version "$v" --locked --force
+          fi
+          wasm-bindgen --version
+
+      - name: Build
+        run: |
+          cargo build --release --target wasm32-unknown-unknown --lib -p reader-app
+          mkdir -p site
+          wasm-bindgen --target web --no-typescript --out-dir site/pkg \
+            target/wasm32-unknown-unknown/release/reader_app.wasm
+          cp web/index.html site/
+          touch site/.nojekyll
+          ls -la site site/pkg
+          echo "gzipped wasm: $(gzip -9 -c site/pkg/reader_app_bg.wasm | wc -c) bytes"
+
+      - name: Check it in headless Chrome
+        run: |
+          python3 -m http.server 8000 --directory site >/dev/null 2>&1 &
+          mkdir -p /tmp/smoke && cd /tmp/smoke && npm init -y >/dev/null && npm i puppeteer-core@24 >/dev/null
+          cp "$GITHUB_WORKSPACE/web/smoke.mjs" /tmp/smoke/
+          node /tmp/smoke/smoke.mjs http://localhost:8000/ "$GITHUB_WORKSPACE/web-shots"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-demo-screens
+          path: web-shots
+          if-no-files-found: ignore
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

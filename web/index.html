@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>TeX Reader (web demo)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fbfaf7; }
+  @media (prefers-color-scheme: dark) { html, body { background: #17171a; } }
+  /* The app fills the browser window; pinch and drag go to the app, not the page. */
+  #canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; outline: none; }
+  #loading {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font: 15px/1.5 system-ui, sans-serif; color: #55555a; text-align: center; padding: 24px; gap: 8px;
+  }
+  #loading.done { display: none; }
+  #loading .err { color: #b02020; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="loading">
+  <div>Loading TeX Reader&hellip;</div>
+  <div id="progress">The app is about 20 MB to download the first time; after that your browser keeps it.</div>
+</div>
+<input id="file" type="file" accept=".md,.markdown,.mdown,.mkd,.txt,text/markdown,text/plain" hidden>
+<script type="module">
+  import init, { tex_reader_open } from "./pkg/reader_app.js";
+
+  const file = document.getElementById("file");
+  const loading = document.getElementById("loading");
+
+  // Called from Rust: the file menu's "Open a Markdown file from this device".
+  window.texReaderPickFile = () => { file.value = ""; file.click(); };
+  // Called from Rust after Copy.
+  window.texReaderCopy = (text) => {
+    if (navigator.clipboard) navigator.clipboard.writeText(text).catch((e) => console.warn("clipboard:", e));
+  };
+
+  async function openFile(f) {
+    tex_reader_open(f.name, await f.text());
+  }
+  file.addEventListener("change", () => { if (file.files[0]) openFile(file.files[0]); });
+  // Dropping a file on the page opens it too.
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (f) openFile(f);
+  });
+
+  try {
+    await init();
+    loading.classList.add("done");
+  } catch (e) {
+    // winit ends start-up by throwing to hand control to the browser; the
+    // app is running if the canvas got a size.
+    if (String(e).includes("Using exceptions for control flow")) {
+      loading.classList.add("done");
+    } else {
+      document.getElementById("progress").innerHTML = '<span class="err"></span>';
+      document.querySelector("#progress .err").textContent = "Couldn't start: " + e;
+      console.error(e);
+    }
+  }
+</script>
+</body>
+</html>

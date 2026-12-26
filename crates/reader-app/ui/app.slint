@@ -16,10 +16,56 @@ export struct TocEntry {
     art-height: length,
 }
 
+// Line icons drawn as paths, so they look the same on every platform
+// (the web build has no emoji or symbol fonts).
+component Icon inherits Path {
+    in property <string> icon;
+    in property <color> ink;
+    width: 20px;
+    height: 20px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.ink;
+    stroke-width: 1.8px;
+    fill: transparent;
+    commands: root.icon == "menu" ? "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18"
+        : root.icon == "folder" ? "M 3 6 L 9 6 L 11 8.5 L 21 8.5 L 21 19 L 3 19 Z"
+        : root.icon == "close" ? "M 6 6 L 18 18 M 18 6 L 6 18"
+        : root.icon == "gear" ? "M 7 12 A 5 5 0 1 1 17 12 A 5 5 0 1 1 7 12 M 12 2.5 L 12 6 M 12 18 L 12 21.5 M 2.5 12 L 6 12 M 18 12 L 21.5 12 M 5.3 5.3 L 7.8 7.8 M 16.2 16.2 L 18.7 18.7 M 5.3 18.7 L 7.8 16.2 M 16.2 7.8 L 18.7 5.3"
+        : root.icon == "file" ? "M 6 3 L 14 3 L 19 8 L 19 21 L 6 21 Z M 14 3 L 14 8 L 19 8"
+        : root.icon == "up" ? "M 9 9 L 4 14 L 9 19 M 4 14 L 20 14 L 20 4"
+        : root.icon == "book" ? "M 3 5 L 10 5 Q 12 5 12 7 L 12 20 Q 12 18 10 18 L 3 18 Z M 21 5 L 14 5 Q 12 5 12 7 M 12 20 Q 12 18 14 18 L 21 18 L 21 5"
+        : root.icon == "upload" ? "M 12 16 L 12 4 M 7 9 L 12 4 L 17 9 M 4 15 L 4 20 L 20 20 L 20 15"
+        : "";
+}
+
+// A flat button showing one icon.
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <color> ink;
+    in property <bool> dark;
+    callback clicked();
+    width: 44px;
+    border-radius: 6px;
+    background: touch.pressed ? (root.dark ? #3a3a3e : #dcdad4)
+        : touch.has-hover ? (root.dark ? #2e2e32 : #e6e4de) : transparent;
+    accessible-role: button;
+    accessible-label: root.icon;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon: root.icon;
+        ink: root.ink;
+    }
+}
+
 // One row of the file menu.
 export struct FileEntry {
     name: string,
-    // 0 = Markdown file, 1 = folder, 2 = up one folder, 3 = the bundled sample
+    // 0 = Markdown file, 1 = folder, 2 = up one folder, 3 = the bundled sample,
+    // 4 = pick a file from this device (web)
     kind: int,
 }
 
@@ -52,7 +98,7 @@ component FileList inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            Button { text: "✕"; width: 44px; clicked => { root.close(); } }
+            IconButton { icon: "close"; ink: root.ink; dark: root.dark; clicked => { root.close(); } }
         }
         Text {
             text: root.folder;
@@ -74,11 +120,17 @@ component FileList inherits Rectangle {
             for e[i] in root.entries: Rectangle {
                 height: 48px;
                 background: row-touch.pressed ? (root.dark ? #2a2a2e : #efeee9) : transparent;
-                Text {
+                Icon {
                     x: 16px;
-                    width: parent.width - 32px;
+                    y: (parent.height - self.height) / 2;
+                    icon: e.kind == 1 ? "folder" : e.kind == 2 ? "up" : e.kind == 3 ? "book" : e.kind == 4 ? "upload" : "file";
+                    ink: root.ink-soft;
+                }
+                Text {
+                    x: 48px;
+                    width: parent.width - 64px;
                     height: parent.height;
-                    text: (e.kind == 1 ? "📁  " : e.kind == 2 ? "↩  " : e.kind == 3 ? "📘  " : "📄  ") + e.name;
+                    text: e.name;
                     font-size: 15px;
                     font-weight: e.kind == 1 || e.kind == 2 ? 600 : 400;
                     color: root.ink;
@@ -125,7 +177,7 @@ component TocList inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            Button { text: "✕"; width: 44px; clicked => { root.close(); } }
+            IconButton { icon: "close"; ink: root.ink; dark: root.dark; clicked => { root.close(); } }
         }
         Rectangle { height: 1px; background: root.dark ? #3a3a3e : #e2e0da; }
         ListView {
@@ -236,16 +288,22 @@ export component AppWindow inherits Window {
     callback pinch-ended();
     callback zoom-step(float);
 
+    // Called with the text after each Copy (the web build writes it to the
+    // browser clipboard here; elsewhere Slint's clipboard already has it).
+    callback copied(string);
+
     public function copy-context() {
         ctx.select-all();
         ctx.copy();
         ctx.clear-selection();
+        root.copied(root.context-text);
     }
 
     public function copy-selection() {
         sel-buf.select-all();
         sel-buf.copy();
         sel-buf.clear-selection();
+        root.copied(root.selection-text);
         root.selection-note = "Copied";
     }
 
@@ -294,8 +352,8 @@ export component AppWindow inherits Window {
                     padding-left: 4px;
                     padding-right: 6px;
                     spacing: 4px;
-                    Button { text: "☰"; width: 44px; clicked => { root.settings-open = false; root.files-open = false; root.toc-open = !root.toc-open; } }
-                    Button { text: "📂"; width: 44px; clicked => { root.settings-open = false; root.toc-open = false; root.open-files(); } }
+                    IconButton { icon: "menu"; ink: root.ink; dark: root.dark; clicked => { root.settings-open = false; root.files-open = false; root.toc-open = !root.toc-open; } }
+                    IconButton { icon: "folder"; ink: root.ink; dark: root.dark; clicked => { root.settings-open = false; root.toc-open = false; root.open-files(); } }
                     Text {
                         text: root.doc-title;
                         vertical-alignment: center;
@@ -305,7 +363,7 @@ export component AppWindow inherits Window {
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
-                    Button { text: "⚙"; width: 44px; clicked => { root.settings-open = !root.settings-open; } }
+                    IconButton { icon: "gear"; ink: root.ink; dark: root.dark; clicked => { root.settings-open = !root.settings-open; } }
                     Button { text: "−"; width: 44px; clicked => { root.zoom-step(1 / 1.15); } }
                     Text {
                         text: root.zoom-text;
@@ -389,7 +447,7 @@ export component AppWindow inherits Window {
                         }
                         Button { text: "Copy"; clicked => { root.copy-selection(); } }
                         Button { text: "Source"; clicked => { root.show-selection-source(); } }
-                        Button { text: "✕"; width: 40px; clicked => { root.clear-selection(); } }
+                        IconButton { icon: "close"; width: 40px; ink: root.ink; dark: root.dark; clicked => { root.clear-selection(); } }
                     }
                 }
 
@@ -496,7 +554,7 @@ export component AppWindow inherits Window {
                             horizontal-stretch: 1;
                         }
                         Button { text: "Copy"; clicked => { root.copy-context(); } }
-                        Button { text: "✕"; width: 40px; clicked => { root.panel-open = false; } }
+                        IconButton { icon: "close"; width: 40px; ink: root.ink; dark: root.dark; clicked => { root.panel-open = false; } }
                     }
                     Rectangle {
                         background: root.dark ? #26262a : #f6f5f1;
