@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Publish a release with this tag, e.g. v0.1.0 (leave empty to only build)"
+        description: "Publish a release with this version, e.g. v0.1.0 or 0.1.0 (leave empty to only build)"
         required: false
         default: ""
 
@@ -117,6 +117,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
+          # Accept "0.1.0" as well as "v0.1.0".
+          case "$TAG" in [0-9]*) TAG="v$TAG" ;; esac
           cp out/tex-reader.apk "out/tex-reader-$TAG.apk"
           cat > out/release-notes.md <<EOF
           TeX Reader $TAG for Android, built from $GITHUB_SHA by the Android workflow.

@@ -55,15 +55,24 @@ echo "booted: $("$adb" shell getprop ro.build.version.release | tr -d '\r')"
 
 "$adb" install -r "$apk"
 "$adb" logcat -c
-"$adb" shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+launch() {
+    "$adb" shell input keyevent 82 >/dev/null 2>&1 || true
+    "$adb" shell am start -W -n "$pkg/android.app.NativeActivity" \
+        -a android.intent.action.MAIN -c android.intent.category.LAUNCHER || true
+}
+launch
 # Wait until our window has focus (the emulator has no GPU, so the first
-# start can be slow), then give it time to draw.
+# start can be slow), then give it time to draw. On a slow boot the launcher
+# can stay in front even though the app started, so launch again every 30 s.
+focused=0
 for i in $(seq 1 40); do
     focus=$("$adb" shell dumpsys window 2>/dev/null | grep -m1 mCurrentFocus | tr -d '\r' || true)
-    case "$focus" in *"$pkg"*) break ;; esac
+    case "$focus" in *"$pkg"*) focused=1; break ;; esac
+    [ $((i % 10)) = 0 ] && { echo "no focus after $i checks ($focus); launching again"; launch; }
     sleep 3
 done
 echo "focus after ${i} checks: $focus"
+[ "$focused" = 1 ] || echo "warning: the app never took the window focus"
 sleep 15
 mkdir -p "$(dirname "$shot")"
 "$adb" exec-out screencap -p > "$shot"
