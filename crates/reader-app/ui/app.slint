@@ -274,7 +274,18 @@ export component AppWindow inherits Window {
             reject
         }
 
+        // Behind the system bars (phone status bar, iPhone notch): the
+        // toolbar colour, and nothing to tap there.
+        Rectangle {
+            height: root.safe-area-insets.top;
+            y: 0;
+            background: root.chrome-bg;
+        }
         VerticalLayout {
+            padding-top: root.safe-area-insets.top;
+            padding-bottom: root.safe-area-insets.bottom;
+            padding-left: root.safe-area-insets.left;
+            padding-right: root.safe-area-insets.right;
             // Toolbar
             Rectangle {
                 height: 48px;
