@@ -51,6 +51,11 @@ async function look(name) {
 const tap = async (x, y) => { await page.mouse.click(x, y); };
 
 const open = await look("1-open");
+// A closer look at the toolbar: icons, title and zoom.
+await page.screenshot({ path: `${out}/toolbar.png`, clip: { x: 0, y: 0, width: 412, height: 48 } });
+console.log("--- toolbar, close up\n" + execFileSync("python3", [checker, `${out}/toolbar.png`], {
+  env: { ...process.env, SCREEN_CHECK_NO_FAIL: "1" },
+}).toString());
 if (open.paper < 0.5 || !(open.ink > 0.005 && open.ink < 0.4)) problems.push("the page doesn't look like text");
 
 await tap(26, 24); // contents
