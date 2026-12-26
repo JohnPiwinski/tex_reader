@@ -101,7 +101,7 @@ if [ -z "$pid" ]; then
     exit 1
 fi
 echo "app is running; screenshot in $shot"
-python3 - "$shot" <<'PY'
+cat > /tmp/screen-check.py <<'PY'
 import sys, zlib, struct
 # Count light page vs dark ink pixels in the PNG (stdlib only).
 data = open(sys.argv[1], "rb").read()
@@ -155,9 +155,11 @@ for cy in range(0, h - ch + 1, ch):
                 n += 1
         line += ramp[min(9, (acc // n) * 10 // 256)]
     print("|" + line + "|")
-if paper / total < 0.5 or not 0.005 < ink / total < 0.4:
+import os
+if not os.environ.get("SCREEN_CHECK_NO_FAIL") and (paper / total < 0.5 or not 0.005 < ink / total < 0.4):
     sys.exit("screenshot doesn't look like a page of text")
 PY
+python3 /tmp/screen-check.py "$shot"
 
 # ---- File menu (a soft check: prints what happened, never fails the job) ----
 # Put a Markdown file in Documents, allow file access the way the Settings
@@ -184,16 +186,16 @@ index_of() { logrows | tr '|' '\n' | grep -n -x -m1 "$1" | cut -d: -f1; }
 # The app's window may start below the status bar: try the folder button
 # at a few heights until the menu says it opened.
 opened=0
-for t in "$top" 63 84 105 118 126 147 168; do
+for t in "$top" 63 84 105 126 147; do
     "$adb" logcat -c
     top=$t
     tap 74 24
     if "$adb" logcat -d | grep -aq "file menu"; then opened=1; break; fi
-    "$adb" shell input keyevent 4 >/dev/null 2>&1   # back, in case something else opened
-    sleep 1
-    "$adb" shell am start -n "$pkg/android.app.NativeActivity" >/dev/null 2>&1
-    sleep 2
 done
+"$adb" exec-out screencap -p > /tmp/after-taps.png
+echo "screen after the taps:"
+SCREEN_CHECK_NO_FAIL=1 python3 /tmp/screen-check.py /tmp/after-taps.png
+"$adb" logcat -d | grep -aiE "texreader|slint|input" | tail -15
 echo "window top used: $top px (menu opened: $opened)"
 "$adb" logcat -d | grep -a "file menu" | tail -1
 [ "$opened" = 1 ] || echo "warning: the file menu didn't open"
