@@ -1,6 +1,6 @@
 # TeX Reader
 
-A prototype reader for Markdown with LaTeX math, written entirely in Rust, for Android and iOS. Text reflows like a web page. Pinch to zoom makes the text bigger and re-wraps it to the screen, the way Ctrl +/- does on a MathJax page. Tapping a paragraph or an equation gives you its source (the paragraph's Markdown, or the equation's LaTeX) as text, ready to hand to an AI.
+A prototype reader for Markdown with LaTeX math, written entirely in Rust, for Android and iOS. Text reflows like a web page. Pinch to zoom makes the text bigger and re-wraps it to the screen, the way Ctrl +/- does on a MathJax page. Tapping a paragraph or an equation shows its source (the paragraph's Markdown, or the equation's LaTeX), and you can select whole blocks and copy their Markdown, for example to paste into an AI chat. A file menu opens Markdown files from the device.
 
 There is no Kotlin, Java, Swift or Objective-C in this repository. The Android entry point is a Rust `android_main` (NativeActivity); on iOS the app is a plain Rust `main` running Slint on UIKit.
 
@@ -12,16 +12,24 @@ There is no Kotlin, Java, Swift or Objective-C in this repository. The Android e
 |---|---|---|---|
 | ![](docs/screenshots/6-toc-sidebar.png) | ![](docs/screenshots/7-jumped-to-chapter-4.png) | ![](docs/screenshots/8-settings.png) | ![](docs/screenshots/9-toc-fullscreen-dark.png) |
 
+| Selected blocks | Their Markdown | File menu | Opened from the menu |
+|---|---|---|---|
+| ![](docs/screenshots/10-selected-blocks.png) | ![](docs/screenshots/11-selection-source.png) | ![](docs/screenshots/12-file-menu.png) | ![](docs/screenshots/13-opened-from-menu.png) |
+
+**Selecting and copying.** Hold a finger on a block (a paragraph, heading, list item or display equation) for half a second to select it, then drag up or down without lifting to select every block in between; near the top or bottom edge the page scrolls. While anything is selected, a tap adds or removes one block. The bar at the top has **Copy**, which puts the selected blocks' Markdown on the clipboard exactly as it is in the file (neighbouring blocks come out as one stretch of the source, with headings, list markers and `$$` intact), **Source**, which shows that text, and ✕. On the desktop, Ctrl+C copies and Esc clears. A plain tap still shows the source of what you tapped, with a Copy button.
+
+**Opening files.** The 📂 button opens a file menu: folders and Markdown files (`.md`, `.markdown`, `.txt`), plus the bundled sample. Tap a folder to go in, "Up one folder" to go back, a file to open it. The app reopens the last file you opened. On Android it starts in the device's shared storage (what a file manager shows, with Documents and Download). Android 11 and later only let an app read non-media files there with "All files access": the menu has an **Allow access to files** button that opens that switch in Settings for TeX Reader, and the list appears once you turn it on and come back. On iOS the menu shows the app's own Documents folder, which the Files app lists under "On My iPhone" or "On My iPad" > TeX Reader, so you can copy files there. On the desktop it starts in the current folder.
+
 **Table of contents.** The ☰ button slides out a sidebar from the left listing every heading in the file: chapters, sections, subsections and subsubsections (and deeper), indented by level with a guide line per level. The section you're reading is highlighted. Tapping an entry jumps there and closes the list. The ⚙ settings menu has a switch to show the contents full screen instead of as a sidebar, and the dark mode switch. Math in headings shows as plain text in the list (`$(D^n, S^{n-1})$` becomes "(Dⁿ, Sⁿ⁻¹)").
 
-These are screenshots of the real Slint UI at phone size (412 × 892 logical px at 2.625×), produced by `tex-reader --headless`. The pinch was fed through the app's gesture callbacks; the drag and the taps (on an equation, on ☰, on a contents entry, on ⚙) went through Slint's own pointer events. The bundled sample is two chapters of algebraic topology.
+These are screenshots of the real Slint UI at phone size (412 × 892 logical px at 2.625×), produced by `tex-reader --headless`. The pinch was fed through the app's gesture callbacks; the drag, the long-press selection and the taps (on an equation, on ☰, on a contents entry, on ⚙, on 📂) went through Slint's own pointer events. The bundled sample is two chapters of algebraic topology.
 
 ## Status
 
 - **Works on desktop** (Linux tested), headless and windowed.
 - **iOS: builds and starts in the simulator**, on GitHub's macOS machines (see [iOS](#ios)). On the latest run it was still running in an iPhone 17 simulator (iOS 26.2) after 20 seconds, and its screenshot was 92% light page and 6% dark text, as a page of text should be. A real iPhone needs the app signed first.
 - **Android: builds and runs in the emulator**, on GitHub's Linux machines (see [Building for Android](#building-for-android)). The signed APK is about 56 MB (arm64 and x86_64 in one file). On the latest run it installed on an Android 14 emulator, took the window focus, was still running after 15 seconds, and its screenshot was 93% light page and 4% dark text. It hasn't been tried on a real phone yet.
-- The AI hand-off is a stub. The panel shows the exact text that would be sent, with Copy and Send buttons. Send doesn't call anything.
+- There's no AI in the app: selecting and copying is how text gets out.
 
 ## How zoom stays fast
 
@@ -71,8 +79,10 @@ crates/reader-core   the reading view: no UI toolkit, no platform code
   examples/mitex_aliases.rs   finds LaTeX commands the prelude doesn't define
   examples/eqsheet.rs         renders a list of equations to one PNG
 crates/reader-app    the Slint app (Android, iOS and desktop)
-  ui/app.slint       toolbar, page area, AI context panel
-  src/lib.rs         gestures, zoom anchoring, android_main
+  ui/app.slint       toolbar, page area, selection bar, source panel, file menu
+  src/lib.rs         gestures, selection, zoom anchoring, android_main
+  src/files.rs       folder listing, last-file memory
+  src/platform.rs    Android file-access permission through JNI
   src/main.rs        desktop and iOS entry point, --headless screenshot mode
 ios/                 .app bundling, simulator smoke test (used by the workflow)
 .github/workflows/ios.yml   iOS build on GitHub's macOS machines
@@ -96,7 +106,7 @@ Without a display:
 cargo run --release -p reader-app -- --headless out_dir [file.md]
 ```
 
-Tests: `cargo test --release --workspace` (16 tests: the table of contents listing every heading level and jumping exactly even right after a zoom, heading math as plain text, dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
+Tests: `cargo test --release --workspace` (18 tests: long-press selection and the Markdown it copies, the file menu's listing, the table of contents listing every heading level and jumping exactly even right after a zoom, heading math as plain text, dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
 
 ## Building for Android
 
@@ -120,7 +130,7 @@ To build it yourself:
 3. `cargo install cargo-apk`
 4. `cd crates/reader-app && cargo apk build --release --lib`, then `cargo apk run --release --lib` with a phone connected. Without a release key configured, set `CARGO_APK_RELEASE_KEYSTORE` and `CARGO_APK_RELEASE_KEYSTORE_PASSWORD` to a debug keystore, as the workflow does.
 
-The app opens the bundled sample chapters, since there's no file picker yet.
+The app opens the bundled sample chapters until you open a file with 📂. The emulator test in the workflow also puts a Markdown file in Documents, turns on file access, and opens it through the file menu with taps.
 
 ## iOS
 
@@ -150,7 +160,7 @@ On iOS, Slint's winit backend draws with Skia on Metal; nothing iOS-specific is 
 - **Even "pure Rust" crates need the NDK's C compiler.** Typst depends on `stacker`, which builds a small assembly file through `psm`. `cargo check --target aarch64-linux-android` stops without `aarch64-linux-android-clang`. A one-line wrapper around the system clang (`clang --target=aarch64-linux-android26`) was enough to type-check `reader-core` for Android. Linking needs the NDK's sysroot.
 - **No path around Google's downloads.** The SDK, NDK and emulator all come from `dl.google.com`. Debian/Ubuntu package an old SDK (API 23, build-tools 29) and no NDK.
 - **Gestures are in good shape.** Slint turns two-finger touch into its `ScaleRotateGestureHandler` in the core, so pinch needs no platform code. I couldn't test it on a device.
-- **Things that still need Java/JNI:** opening files (Android's file picker is an Intent), sharing text to another app, and calling an AI service with the platform's network stack (a Rust HTTP client would work instead). This prototype bundles one sample file for that reason.
+- **Files without Java, mostly.** Android's own file picker (the Storage Access Framework) can't be used from a NativeActivity: it hands its answer back through `onActivityResult`, which a NativeActivity never passes on to native code, so using it needs a small Java subclass. The file menu here instead reads shared storage with plain `std::fs`, which on Android 11+ needs "All files access". Checking that permission and opening its Settings page are a few JNI calls from Rust (the `jni` crate), and the clipboard goes through Slint, so there's still no Java of our own. The catch: "All files access" is a broad permission that Google Play only allows for some kinds of app, which is fine for an APK you install yourself. Opening a file from another app ("Open with") would also need the activity's intents, which NativeActivity only reports at start.
 - **GPU drawing looks feasible.** Slint 1.19.1 has `unstable-wgpu-30`, and Vello 0.12.1 uses wgpu 30, so the versions line up for drawing the page with Vello into a texture that Slint shows (Slint's `wgpu_texture` example). On Android that feature goes through the Skia renderer's wgpu support. I didn't try it, since there's no GPU here to test on.
 
 ## LaTeX coverage
@@ -169,9 +179,9 @@ Known gaps: `\(...\)` and `\[...\]` delimiters aren't recognised yet (only `$` a
 
 ## Not done yet
 
-- Text selection (a tap gives a word and its paragraph, not a range).
+- Selecting part of a paragraph or part of an equation (selection works on whole blocks).
 - GPU drawing.
-- A file picker and a real AI call.
+- Android's own file picker and "Open with" from other apps (see the notes above).
 - Testing on a real phone (iOS has only run in the simulator, Android only in the emulator).
 
 ## Licences of the parts
