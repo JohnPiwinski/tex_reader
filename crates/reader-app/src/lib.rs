@@ -918,6 +918,8 @@ fn show_hit(ui: &AppWindow, hit: &Hit) {
 pub fn run(source: String, title: &str) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     ui.set_doc_title(title.into());
+    #[cfg(target_arch = "wasm32")]
+    ui.set_use_safe_area(false);
     let size = ui.window().size().to_logical(ui.window().scale_factor());
     let reader = Rc::new(RefCell::new(Reader::new(
         source,

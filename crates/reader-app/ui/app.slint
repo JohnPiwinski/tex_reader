@@ -275,6 +275,10 @@ export component AppWindow inherits Window {
     callback clear-selection();
     callback show-selection-source();
 
+    // Keep clear of the system bars (off in the browser, which already does).
+    in property <bool> use-safe-area: true;
+    property <length> inset-top: root.use-safe-area ? root.safe-area-insets.top : 0px;
+
     // Size of the page area, read by Rust on every tick.
     out property <length> page-width: page-area.width;
     out property <length> page-height: page-area.height;
@@ -335,15 +339,15 @@ export component AppWindow inherits Window {
         // Behind the system bars (phone status bar, iPhone notch): the
         // toolbar colour, and nothing to tap there.
         Rectangle {
-            height: root.safe-area-insets.top;
+            height: root.inset-top;
             y: 0;
             background: root.chrome-bg;
         }
         VerticalLayout {
-            padding-top: root.safe-area-insets.top;
-            padding-bottom: root.safe-area-insets.bottom;
-            padding-left: root.safe-area-insets.left;
-            padding-right: root.safe-area-insets.right;
+            padding-top: root.inset-top;
+            padding-bottom: root.use-safe-area ? root.safe-area-insets.bottom : 0px;
+            padding-left: root.use-safe-area ? root.safe-area-insets.left : 0px;
+            padding-right: root.use-safe-area ? root.safe-area-insets.right : 0px;
             // Toolbar
             Rectangle {
                 height: 48px;
