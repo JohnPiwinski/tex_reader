@@ -103,12 +103,15 @@ Tests: `cargo test --release --workspace` (16 tests: the table of contents listi
 Every push runs [`.github/workflows/android.yml`](.github/workflows/android.yml) on a GitHub-hosted Ubuntu machine (free for public repositories), which already has the Android SDK and NDK. It:
 
 1. installs JDK 17, the two Rust Android targets and `cargo-apk` 0.10,
-2. makes a throwaway debug signing key with `keytool` (no secrets are stored in the repository) and runs `cargo apk build --release --lib` in `crates/reader-app`,
+2. signs with the repository's stored key if there is one, otherwise a throwaway key made with `keytool` (no keys are stored in the repository), and runs `cargo apk build --release --lib` in `crates/reader-app`,
 3. checks the APK's package name with `aapt2` and its signature with `apksigner`,
 4. starts an Android 14 emulator (x86_64, software GPU), installs the APK, launches it, and checks that it holds the window focus, is still running after 15 seconds, and that its screenshot looks like a page of text (`android/emulator-smoke.sh`, which also prints a rough text picture of the screen into the log),
-5. uploads the APK, the emulator screenshot and the log as the run's `tex-reader-android` artifact.
+5. uploads the APK, the emulator screenshot and the log as the run's `tex-reader-android` artifact,
+6. on a `v*` tag, publishes a GitHub release with the APK attached.
 
-To get the APK, open the latest green run under the repository's Actions tab, scroll to Artifacts and download `tex-reader-android` (a zip with `tex-reader.apk` inside). It is signed with a debug key, so Android will ask you to allow installing from an unknown source. Because each run makes a new key, a newer build won't install over an older one: uninstall the old one first.
+**To get the APK**, open the [Releases page](https://github.com/JohnPiwinski/tex_reader/releases) and download the `.apk` from the newest release on your phone. Pushing a version tag (`git tag v0.2.0 && git push origin v0.2.0`) makes the workflow build, test and publish a new release by itself. Every push also leaves the APK as the run's `tex-reader-android` artifact under the Actions tab.
+
+**Signing.** Android only installs an update over an existing app if both are signed with the same key. Without a stored key the workflow makes a throwaway one each run, so a newer APK won't install over an older one: uninstall first (this deletes the app's data, which for now is nothing). To fix that, make one keystore and store it as two repository secrets, `ANDROID_KEYSTORE_BASE64` (the file, base64-encoded) and `ANDROID_KEYSTORE_PASSWORD`, under Settings → Secrets and variables → Actions. The workflow then signs every build with it. The keystore itself never goes in the repository; keep a copy, since losing it means users have to uninstall once more.
 
 To build it yourself:
 

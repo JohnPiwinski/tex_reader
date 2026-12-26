@@ -1,7 +1,14 @@
 # Builds the Android APK on GitHub's Ubuntu machines (free for public repos),
-# which come with the Android SDK and NDK. The APK is signed with a throwaway
-# debug key made in the run, so it installs by sideloading; no secrets are
-# used. Then it starts the app in an Android emulator and checks it runs.
+# which come with the Android SDK and NDK, then starts the app in an Android
+# emulator and checks it runs.
+#
+# Signing: if the repository has the secrets ANDROID_KEYSTORE_BASE64 and
+# ANDROID_KEYSTORE_PASSWORD (a keystore holding one key, with the same password
+# for the store and the key), the APK is
+# signed with that fixed key, so each new APK installs over the last one.
+# Otherwise a throwaway key is made in the run.
+#
+# Pushing a tag like v0.1.0 also publishes a GitHub release with the APK.
 name: Android
 
 on:
@@ -10,7 +17,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # only used to publish a release on a v* tag
 
 jobs:
   apk:
@@ -38,16 +45,27 @@ jobs:
             target
           key: android-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
 
-      - name: Throwaway signing key
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          keytool -genkeypair -v -keystore "$RUNNER_TEMP/debug.keystore" -storepass android \
-            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          ks="$RUNNER_TEMP/signing.keystore"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$ks"
+            echo "::add-mask::$KEYSTORE_PASSWORD"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the repository's fixed key"
+          else
+            keytool -genkeypair -keystore "$ks" -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "Signing with a throwaway key made in this run"
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$ks" >> "$GITHUB_ENV"
 
       - name: Build the APK
-        env:
-          CARGO_APK_RELEASE_KEYSTORE: ${{ runner.temp }}/debug.keystore
-          CARGO_APK_RELEASE_KEYSTORE_PASSWORD: android
         run: |
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
@@ -86,3 +104,20 @@ jobs:
             out/emulator.png
             out/logcat.txt
           if-no-files-found: warn
+
+      - name: Publish a release for a version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp out/tex-reader.apk "out/tex-reader-$TAG.apk"
+          cat > out/release-notes.md <<EOF
+          TeX Reader $TAG for Android, built from $GITHUB_SHA by the Android workflow.
+
+          Install: download tex-reader-$TAG.apk on your phone and open it. Android will ask you to allow installing apps from your browser or file manager.
+
+          It contains arm64 (phones) and x86_64 (emulators) builds. The workflow started it in an Android 14 emulator and checked that it draws the page before publishing.
+          EOF
+          gh release create "$TAG" "out/tex-reader-$TAG.apk" out/emulator.png \
+            --repo "$GITHUB_REPOSITORY" --title "TeX Reader $TAG" --notes-file out/release-notes.md
