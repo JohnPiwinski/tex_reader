@@ -7,8 +7,8 @@
 //!                                        scripted input and save screenshots
 //!
 //! Desktop controls: drag or wheel to scroll, Ctrl+wheel / + / - / 0 to zoom,
-//! click text or an equation to see what an AI would get. Trackpad pinch
-//! works where winit reports it.
+//! click text or an equation to see its source, long-press to select blocks
+//! (Ctrl+C copies them). Trackpad pinch works where winit reports it.
 
 // On Android the app is the library's `android_main`; this binary is unused.
 #![cfg_attr(any(target_os = "ios", target_os = "android"), allow(unused_imports, dead_code))]
@@ -19,7 +19,7 @@ use std::rc::Rc;
 use reader_app::{AppWindow, Reader, SAMPLE, connect, tick_ui};
 use slint::ComponentHandle;
 
-fn load(path: Option<&String>) -> (String, String) {
+fn load(path: Option<&String>, last_file: bool) -> (String, String) {
     match path {
         Some(p) => {
             let text = std::fs::read_to_string(p).unwrap_or_else(|e| panic!("can't read {p}: {e}"));
@@ -29,7 +29,8 @@ fn load(path: Option<&String>) -> (String, String) {
                 .unwrap_or_default();
             (text, title)
         }
-        None => (SAMPLE.to_string(), "Algebraic topology (sample)".into()),
+        None if last_file => reader_app::initial_document(),
+        None => (SAMPLE.to_string(), reader_app::SAMPLE_TITLE.into()),
     }
 }
 
@@ -42,17 +43,22 @@ fn main() {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     if args.first().map(String::as_str) == Some("--headless") {
         let out = args.get(1).cloned().unwrap_or_else(|| "screenshots".into());
-        let (text, title) = load(args.get(2));
+        let (text, title) = load(args.get(2), false);
+        // Keep the runner's "last file" away from the real one.
+        let state = std::env::temp_dir().join(format!("tex-reader-headless-{}", std::process::id()));
+        // SAFETY: single-threaded at this point.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &state) };
         headless::run(&out, text, &title);
         return;
     }
-    let (text, title) = load(args.first());
+    let (text, title) = load(args.first(), true);
     reader_app::run(text, &title).expect("run app");
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod headless {
     use super::*;
+    use slint::Model;
     use slint::platform::software_renderer::{
         MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
     };
@@ -240,6 +246,53 @@ mod headless {
         ui.invoke_toggle_dark();
         tap(26.0, 24.0);
         frame("9-toc-fullscreen-dark");
+
+        // Select blocks: hold on the first paragraph past the long-press
+        // delay, drag down, let go.
+        ui.set_toc_open(false);
+        ui.set_toc_fullscreen(false);
+        ui.invoke_toggle_dark();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        reader.borrow_mut().scroll = 0.0;
+        tick_ui(&ui, &reader, 0.016);
+        press(150.0, toolbar + 120.0);
+        std::thread::sleep(reader_app::LONG_PRESS + std::time::Duration::from_millis(100));
+        tick_ui(&ui, &reader, 0.016);
+        for k in 0..12 {
+            mv(150.0, toolbar + 120.0 + 25.0 * k as f32);
+            tick_ui(&ui, &reader, 0.016);
+        }
+        release(150.0, toolbar + 395.0);
+        frame("10-selected-blocks");
+        println!(
+            "selected {} blocks; copied text starts: {:?}",
+            ui.get_selection_count(),
+            ui.get_selection_text().chars().take(60).collect::<String>()
+        );
+        assert!(ui.get_selection_count() >= 3, "long-press drag selects blocks");
+
+        // Their Markdown in the source panel.
+        ui.invoke_show_selection_source();
+        frame("11-selection-source");
+
+        // The file menu (📂, second toolbar button), in the folder the
+        // runner was started from; then into samples/ and open a file.
+        ui.invoke_clear_selection();
+        ui.set_panel_open(false);
+        tap(74.0, 24.0);
+        frame("12-file-menu");
+        let find = |name: &str| {
+            let m = ui.get_files();
+            (0..m.row_count()).find(|&i| m.row_data(i).unwrap().name == name)
+        };
+        if let Some(i) = find("samples") {
+            ui.invoke_file_selected(i as i32);
+            let j = find("chapter4.md").expect("chapter4.md listed");
+            ui.invoke_file_selected(j as i32);
+            println!("opened from the menu: {}; menu open: {}", ui.get_doc_title(), ui.get_files_open());
+            assert_eq!(ui.get_doc_title(), "chapter4");
+            frame("13-opened-from-menu");
+        }
     }
 
     fn render(window: &MinimalSoftwareWindow) -> tiny_skia::Pixmap {

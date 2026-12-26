@@ -158,3 +158,45 @@ for cy in range(0, h - ch + 1, ch):
 if paper / total < 0.5 or not 0.005 < ink / total < 0.4:
     sys.exit("screenshot doesn't look like a page of text")
 PY
+
+# ---- File menu (a soft check: prints what happened, never fails the job) ----
+# Put a Markdown file in Documents, allow file access the way the Settings
+# switch would, tap the folder button, then Documents, then the file.
+echo "--- file menu ---"
+printf '# Emulator test file\n\nOpened from the file menu: $e^{i\\pi} + 1 = 0$.\n' > /tmp/emulator-test.md
+"$adb" shell mkdir -p /sdcard/Documents
+"$adb" push /tmp/emulator-test.md /sdcard/Documents/emulator-test.md >/dev/null
+"$adb" shell appops set --uid "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
+dens=$("$adb" shell wm density | tr -d '\r' | grep -oE '[0-9]+' | tail -1)
+top=$("$adb" shell dumpsys window windows | tr -d '\r' | awk -v p="$pkg" '
+    index($0, "Window{") && index($0, p) { inwin = 1 }
+    inwin && match($0, /(mFrame|frame)=\[[0-9]+,[0-9]+\]/) {
+        s = substr($0, RSTART, RLENGTH); sub(/.*,/, "", s); sub(/\]/, "", s); print s; exit }')
+top=${top:-0}
+echo "density $dens, window top $top px"
+px() { python3 -c "print(round($1 * $dens / 160))"; }
+tap() { "$adb" shell input tap "$(px "$1")" "$(( top + $(px "$2") ))"; sleep 3; }
+row_y() { echo $(( 48 + 73 + 48 * $1 + 24 )); }   # toolbar, menu header, rows of 48
+logrows() { "$adb" logcat -d | grep -a "file menu" | tail -1 | sed 's/.*rows=//' | tr -d '\r'; }
+index_of() { logrows | tr '|' '\n' | grep -n -x -m1 "$1" | cut -d: -f1; }
+"$adb" logcat -c
+tap 74 24
+"$adb" logcat -d | grep -a "file menu" | tail -1 || echo "warning: the file menu didn't open"
+if i=$(index_of Documents) && [ -n "$i" ]; then
+    tap 150 "$(row_y $((i - 1)))"
+    "$adb" logcat -d | grep -a "file menu" | tail -1
+    if j=$(index_of emulator-test.md) && [ -n "$j" ]; then
+        tap 150 "$(row_y $((j - 1)))"
+        sleep 3
+        "$adb" exec-out screencap -p > "$(dirname "$shot")/emulator-file.png" || true
+        if "$adb" logcat -d | grep -a "opened emulator-test"; then
+            echo "file menu: opened a file from Documents"
+        else
+            echo "warning: tapping the file didn't open it"
+        fi
+    else
+        echo "warning: emulator-test.md not listed in Documents"
+    fi
+else
+    echo "warning: no Documents row in the file menu"
+fi

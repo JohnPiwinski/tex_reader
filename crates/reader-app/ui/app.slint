@@ -12,6 +12,88 @@ export struct TocEntry {
     current: bool,
 }
 
+// One row of the file menu.
+export struct FileEntry {
+    name: string,
+    // 0 = Markdown file, 1 = folder, 2 = up one folder, 3 = the bundled sample
+    kind: int,
+}
+
+// The file menu: browse folders and open a Markdown file.
+component FileList inherits Rectangle {
+    in property <[FileEntry]> entries;
+    in property <string> folder;
+    in property <string> note;
+    in property <bool> need-access;
+    in property <bool> dark;
+    in property <color> ink;
+    in property <color> ink-soft;
+    callback selected(int);
+    callback request-access();
+    callback close();
+
+    background: dark ? #1d1d21 : #ffffff;
+    TouchArea { }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 6px;
+            height: 48px;
+            Text {
+                text: "Open a file";
+                font-size: 17px;
+                font-weight: 700;
+                color: root.ink;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button { text: "✕"; width: 44px; clicked => { root.close(); } }
+        }
+        Text {
+            text: root.folder;
+            x: 16px;
+            width: parent.width - 32px;
+            font-size: 12px;
+            color: root.ink-soft;
+            overflow: elide;
+        }
+        Rectangle { height: 8px; }
+        Rectangle { height: 1px; background: root.dark ? #3a3a3e : #e2e0da; }
+        if root.note != "": VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text { text: root.note; color: root.ink; wrap: word-wrap; }
+            if root.need-access: Button { text: "Allow access to files"; clicked => { root.request-access(); } }
+        }
+        ListView {
+            for e[i] in root.entries: Rectangle {
+                height: 48px;
+                background: row-touch.pressed ? (root.dark ? #2a2a2e : #efeee9) : transparent;
+                Text {
+                    x: 16px;
+                    width: parent.width - 32px;
+                    height: parent.height;
+                    text: (e.kind == 1 ? "📁  " : e.kind == 2 ? "↩  " : e.kind == 3 ? "📘  " : "📄  ") + e.name;
+                    font-size: 15px;
+                    font-weight: e.kind == 1 || e.kind == 2 ? 600 : 400;
+                    color: root.ink;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    x: 16px;
+                    width: parent.width - 16px;
+                    background: root.dark ? #2a2a2e : #efeee9;
+                }
+                row-touch := TouchArea { clicked => { root.selected(i); } }
+            }
+        }
+    }
+}
+
 // The hierarchical table of contents: every heading, indented by level, with
 // a guide line per level. Used both as a sidebar and full screen.
 component TocList inherits Rectangle {
@@ -100,10 +182,27 @@ export component AppWindow inherits Window {
     in-out property <bool> settings-open: false;
     callback toc-selected(int);
 
-    // AI hand-off panel.
+    // File menu.
+    in-out property <bool> files-open: false;
+    in property <[FileEntry]> files;
+    in property <string> files-folder;
+    in property <string> files-note;
+    in property <bool> files-need-access;
+    callback open-files();
+    callback file-selected(int);
+    callback request-file-access();
+
+    // Source panel: the Markdown/LaTeX behind what was tapped or selected.
     in-out property <bool> panel-open: false;
     in property <string> context-text;
     in property <string> panel-note;
+
+    // Block selection (long-press a block, drag to extend, tap to add or remove).
+    in property <int> selection-count: 0;
+    in property <string> selection-text;
+    in-out property <string> selection-note;
+    callback clear-selection();
+    callback show-selection-source();
 
     // Size of the page area, read by Rust on every tick.
     out property <length> page-width: page-area.width;
@@ -117,12 +216,18 @@ export component AppWindow inherits Window {
     callback pinch-updated(float, length, length);
     callback pinch-ended();
     callback zoom-step(float);
-    callback send-to-ai();
 
     public function copy-context() {
         ctx.select-all();
         ctx.copy();
         ctx.clear-selection();
+    }
+
+    public function copy-selection() {
+        sel-buf.select-all();
+        sel-buf.copy();
+        sel-buf.clear-selection();
+        root.selection-note = "Copied";
     }
 
     forward-focus: keys;
@@ -137,12 +242,16 @@ export component AppWindow inherits Window {
             if (event.text == Key.UpArrow) { root.wheel(0, 40px, 0, false); return accept; }
             if (event.text == Key.Escape) {
                 if (root.settings-open) { root.settings-open = false; }
+                else if (root.files-open) { root.files-open = false; }
                 else if (root.toc-open) { root.toc-open = false; }
+                else if (root.selection-count > 0) { root.clear-selection(); }
                 else { root.panel-open = false; }
                 return accept;
             }
             if (event.text == "t") { root.toc-open = !root.toc-open; return accept; }
+            if (event.text == "o") { root.open-files(); return accept; }
             if (event.text == "d") { root.toggle-dark(); return accept; }
+            if (event.modifiers.control && event.text == "c" && root.selection-count > 0) { root.copy-selection(); return accept; }
             reject
         }
 
@@ -155,7 +264,8 @@ export component AppWindow inherits Window {
                     padding-left: 4px;
                     padding-right: 6px;
                     spacing: 4px;
-                    Button { text: "☰"; width: 44px; clicked => { root.settings-open = false; root.toc-open = !root.toc-open; } }
+                    Button { text: "☰"; width: 44px; clicked => { root.settings-open = false; root.files-open = false; root.toc-open = !root.toc-open; } }
+                    Button { text: "📂"; width: 44px; clicked => { root.settings-open = false; root.toc-open = false; root.open-files(); } }
                     Text {
                         text: root.doc-title;
                         vertical-alignment: center;
@@ -210,6 +320,49 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                // Holds the selected Markdown for the clipboard (never shown).
+                sel-buf := TextInput {
+                    visible: false;
+                    width: 0px;
+                    height: 0px;
+                    text: root.selection-text;
+                    read-only: true;
+                    single-line: false;
+                }
+
+                // Selection bar: shown while blocks are selected.
+                if root.selection-count > 0: Rectangle {
+                    x: 8px;
+                    y: 6px;
+                    width: parent.width - 16px;
+                    height: 44px;
+                    background: root.dark ? #26262a : #ffffff;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: root.dark ? #3a3a3e : #dcdad4;
+                    drop-shadow-blur: 10px;
+                    drop-shadow-color: #00000033;
+                    TouchArea { }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 4px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 4px;
+                        Text {
+                            text: root.selection-note != "" ? root.selection-note
+                                : root.selection-count == 1 ? "1 block" : root.selection-count + " blocks";
+                            color: root.ink;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Button { text: "Copy"; clicked => { root.copy-selection(); } }
+                        Button { text: "Source"; clicked => { root.show-selection-source(); } }
+                        Button { text: "✕"; width: 40px; clicked => { root.clear-selection(); } }
+                    }
+                }
+
                 // Dims the page behind the sidebar; a tap on it closes the sidebar.
                 if root.toc-open && !root.toc-fullscreen: Rectangle {
                     background: #00000066;
@@ -229,6 +382,22 @@ export component AppWindow inherits Window {
                     ink-soft: root.ink-soft;
                     selected(i) => { root.toc-selected(i); }
                     close => { root.toc-open = false; }
+                }
+
+                // File menu, full screen over the page.
+                if root.files-open: FileList {
+                    width: parent.width;
+                    height: parent.height;
+                    entries: root.files;
+                    folder: root.files-folder;
+                    note: root.files-note;
+                    need-access: root.files-need-access;
+                    dark: root.dark;
+                    ink: root.ink;
+                    ink-soft: root.ink-soft;
+                    selected(i) => { root.file-selected(i); }
+                    request-access => { root.request-file-access(); }
+                    close => { root.files-open = false; }
                 }
 
                 // Settings menu.
@@ -277,7 +446,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // AI hand-off panel: what a tap would send.
+            // Source panel: what was tapped or selected, ready to copy.
             Rectangle {
                 visible: root.panel-open;
                 height: root.panel-open ? 260px : 0px;
@@ -290,14 +459,13 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 6px;
                         Text {
-                            text: "Context for the AI";
+                            text: "Source";
                             font-weight: 600;
                             color: root.ink;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
                         Button { text: "Copy"; clicked => { root.copy-context(); } }
-                        Button { text: "Send"; clicked => { root.send-to-ai(); } }
                         Button { text: "✕"; width: 40px; clicked => { root.panel-open = false; } }
                     }
                     Rectangle {

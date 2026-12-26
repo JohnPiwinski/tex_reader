@@ -16,6 +16,8 @@ pub struct Theme {
     pub code_background: [u8; 4],
     pub quote_bar: [u8; 4],
     pub rule: [u8; 4],
+    /// Background of selected blocks.
+    pub selection: [u8; 4],
 }
 
 impl Theme {
@@ -30,6 +32,7 @@ impl Theme {
         code_background: [0xee, 0xed, 0xea, 0xff],
         quote_bar: [0xc8, 0xc6, 0xc0, 0xff],
         rule: [0xd0, 0xce, 0xc8, 0xff],
+        selection: [0xcf, 0xe0, 0xfa, 0xff],
     };
 
     /// Not pure black or white: easier on the eyes for long reading.
@@ -44,6 +47,7 @@ impl Theme {
         code_background: [0x24, 0x24, 0x28, 0xff],
         quote_bar: [0x4c, 0x4a, 0x46, 0xff],
         rule: [0x3e, 0x3d, 0x3a, 0xff],
+        selection: [0x1f, 0x33, 0x55, 0xff],
     };
 
     pub fn ink(&self, brush: Brush) -> [u8; 4] {

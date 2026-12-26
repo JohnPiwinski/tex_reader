@@ -434,6 +434,57 @@ impl Document {
         }
     }
 
+    /// Vertical extent of a block, gaps included (layout units): selected
+    /// neighbours join into one band.
+    pub fn block_span(&self, block: usize) -> (f32, f32) {
+        (self.tops[block], self.tops[block + 1])
+    }
+
+    /// The Markdown source behind a set of blocks, in document order.
+    /// Neighbouring blocks are taken as one stretch of the source, so a
+    /// selection from a heading to the end of a list copies exactly what's
+    /// in the file between them (markers, `$$` and all).
+    pub fn blocks_markdown(&self, blocks: &[usize]) -> String {
+        let mut idx: Vec<usize> = blocks
+            .iter()
+            .copied()
+            .filter(|&i| i < self.blocks.len())
+            .collect();
+        idx.sort_unstable();
+        idx.dedup();
+        // Runs of neighbouring blocks -> source ranges.
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        let mut prev: Option<usize> = None;
+        for &i in &idx {
+            let r = self.blocks[i].src.clone();
+            match (prev, ranges.last_mut()) {
+                (Some(p), Some(last)) if p + 1 == i => {
+                    last.start = last.start.min(r.start);
+                    last.end = last.end.max(r.end);
+                }
+                _ => ranges.push(r),
+            }
+            prev = Some(i);
+        }
+        // Blocks can share source (a paragraph split by display math, a
+        // list item): merge overlapping stretches.
+        ranges.sort_by_key(|r| r.start);
+        let mut merged: Vec<Range<usize>> = Vec::new();
+        for r in ranges {
+            match merged.last_mut() {
+                Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+                _ => merged.push(r),
+            }
+        }
+        merged
+            .iter()
+            .filter_map(|r| self.source.get(r.clone()))
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
     /// Where a block's content starts (after its space_before), in layout units.
     pub fn content_origin(&self, block: usize) -> (f32, f32) {
         let b = &self.blocks[block];

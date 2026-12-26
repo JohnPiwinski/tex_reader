@@ -108,6 +108,7 @@ jobs:
           path: |
             out/tex-reader.apk
             out/emulator.png
+            out/emulator-file.png
             out/logcat.txt
           if-no-files-found: warn
 

@@ -27,6 +27,7 @@ pub struct Renderer {
     eq_cache: HashMap<usize, (f32, Pixmap, u64)>,
     frame: u64,
     theme: Theme,
+    selection: Vec<usize>,
     pub stats: FrameStats,
 }
 
@@ -62,6 +63,13 @@ impl Renderer {
 
     /// Switch colours. Layouts are untouched; only cached equation bitmaps
     /// are redrawn (glyph bitmaps are keyed by colour already).
+    /// Blocks to draw highlighted (any order).
+    pub fn set_selection(&mut self, blocks: &[usize]) {
+        self.selection = blocks.to_vec();
+        self.selection.sort_unstable();
+        self.selection.dedup();
+    }
+
     pub fn set_theme(&mut self, theme: Theme) {
         if theme != self.theme {
             self.theme = theme;
@@ -81,7 +89,13 @@ impl Renderer {
         let view_h = canvas.height() as f32 / s;
         let first = doc.block_at(vp.scroll_y);
         let last = doc.block_at(vp.scroll_y + view_h);
+        let sel = self.theme.selection;
         for i in first..=last.min(doc.blocks.len() - 1) {
+            if self.selection.binary_search(&i).is_ok() {
+                let (top, bottom) = doc.block_span(i);
+                let w = canvas.width() as f32;
+                fill_rect(canvas, 0.0, (top - vp.scroll_y) * s, w, (bottom - top) * s, sel);
+            }
             self.draw_block(doc, i, canvas, vp);
             self.stats.blocks_drawn += 1;
         }

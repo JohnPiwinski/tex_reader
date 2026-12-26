@@ -13,6 +13,12 @@ use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecM
 
 slint::include_modules!();
 
+pub mod files;
+#[cfg(target_os = "android")]
+mod platform;
+
+use std::path::PathBuf;
+
 /// The sample chapters bundled into the app (there's no file picker yet).
 pub const SAMPLE: &str = concat!(
     include_str!("../../../samples/chapter.md"),
@@ -24,13 +30,20 @@ const MIN_ZOOM: f32 = 0.5;
 const MAX_ZOOM: f32 = 4.0;
 /// A press that moves less than this (logical px) is a tap.
 const TAP_SLOP: f32 = 8.0;
+/// Holding this long without moving starts selecting blocks.
+pub const LONG_PRESS: Duration = Duration::from_millis(450);
+/// While selecting, a finger this close to the top or bottom edge scrolls.
+const EDGE: f32 = 48.0;
 
 struct Drag {
     start: (f32, f32),
-    last_y: f32,
+    down_at: Instant,
+    last: (f32, f32),
     last_t: Instant,
     moved: f32,
     velocity: f32,
+    /// A long press turned this drag into a selection.
+    selecting: bool,
 }
 
 struct Pinch {
@@ -56,6 +69,13 @@ pub struct Reader {
     pinch: Option<Pinch>,
     /// Fling velocity in logical px per second.
     fling: f32,
+    /// Selected blocks, sorted.
+    selection: Vec<usize>,
+    /// Selection before the current long-press drag, and where it started.
+    sel_base: Vec<usize>,
+    sel_anchor: usize,
+    /// Bumped whenever the selection changes, so the UI knows to update.
+    pub selection_version: u64,
     dirty: bool,
     pub last_relayout_ms: f64,
     pub last_draw_ms: f64,
@@ -80,6 +100,10 @@ impl Reader {
             drag: None,
             pinch: None,
             fling: 0.0,
+            selection: Vec::new(),
+            sel_base: Vec::new(),
+            sel_anchor: 0,
+            selection_version: 0,
             dirty: true,
             last_relayout_ms: 0.0,
             last_draw_ms: 0.0,
@@ -94,6 +118,7 @@ impl Reader {
         self.renderer = Renderer::new();
         self.renderer.set_theme(theme);
         self.scroll = 0.0;
+        self.clear_selection();
         self.dirty = true;
     }
 
@@ -204,39 +229,50 @@ impl Reader {
         if self.pinch.is_some() {
             return;
         }
+        let now = Instant::now();
         self.drag = Some(Drag {
             start: (x, y),
-            last_y: y,
-            last_t: Instant::now(),
+            down_at: now,
+            last: (x, y),
+            last_t: now,
             moved: 0.0,
             velocity: 0.0,
+            selecting: false,
         });
     }
 
     pub fn pointer_move(&mut self, x: f32, y: f32) {
         let Some(d) = &mut self.drag else { return };
-        let dy = d.last_y - y;
+        let dy = d.last.1 - y;
         let now = Instant::now();
         let dt = now.duration_since(d.last_t).as_secs_f32().max(1e-3);
         d.velocity = 0.7 * d.velocity + 0.3 * (dy / dt);
-        d.last_y = y;
+        d.last = (x, y);
         d.last_t = now;
         d.moved = d
             .moved
             .max(((x - d.start.0).powi(2) + (y - d.start.1).powi(2)).sqrt());
-        if d.moved > TAP_SLOP {
+        if d.selecting {
+            self.extend_selection_to(y);
+        } else if d.moved > TAP_SLOP {
             self.scroll_by(dy);
         }
     }
 
-    /// Returns the hit if the press was a tap.
+    /// Returns the hit if the press was a tap (and nothing is selected; with
+    /// a selection, a tap adds or removes that block instead).
     pub fn pointer_up(&mut self, x: f32, y: f32) -> Option<Hit> {
         let d = self.drag.take()?;
-        if x < 0.0 {
-            return None; // cancelled
+        if x < 0.0 || d.selecting {
+            return None; // cancelled, or the end of a selection drag
         }
         if d.moved <= TAP_SLOP {
-            return self.hit(x, y);
+            let hit = self.hit(x, y)?;
+            if self.selection.is_empty() {
+                return Some(hit);
+            }
+            self.toggle_block(hit.block);
+            return None;
         }
         if d.last_t.elapsed() < Duration::from_millis(80) {
             self.fling = d.velocity;
@@ -244,7 +280,79 @@ impl Reader {
         None
     }
 
+    /// Start selecting if the finger has been held still long enough.
+    /// Called every frame with the current time; returns true if it started.
+    pub fn check_long_press(&mut self, now: Instant) -> bool {
+        let Some(d) = &self.drag else { return false };
+        if d.selecting || d.moved > TAP_SLOP || now.duration_since(d.down_at) < LONG_PRESS {
+            return false;
+        }
+        let (x, y) = d.start;
+        let Some(hit) = self.hit(x, y) else { return false };
+        if let Some(d) = &mut self.drag {
+            d.selecting = true;
+        }
+        self.sel_base = self.selection.clone();
+        self.sel_anchor = hit.block;
+        self.extend_selection_to(y);
+        true
+    }
+
+    /// During a selection drag: select from the anchor block to the block
+    /// under `y` (logical px in the page), on top of what was selected before.
+    fn extend_selection_to(&mut self, y: f32) {
+        let doc_y = (self.scroll + y.max(0.0) / self.zoom).min(self.doc.total_height);
+        let cur = self.doc.block_at(doc_y);
+        let (lo, hi) = (self.sel_anchor.min(cur), self.sel_anchor.max(cur));
+        let mut sel = self.sel_base.clone();
+        sel.extend(lo..=hi);
+        sel.sort_unstable();
+        sel.dedup();
+        self.set_selection(sel);
+    }
+
+    fn toggle_block(&mut self, block: usize) {
+        let mut sel = self.selection.clone();
+        match sel.binary_search(&block) {
+            Ok(i) => {
+                sel.remove(i);
+            }
+            Err(i) => sel.insert(i, block),
+        }
+        self.set_selection(sel);
+    }
+
+    fn set_selection(&mut self, sel: Vec<usize>) {
+        if sel != self.selection {
+            self.selection = sel;
+            self.renderer.set_selection(&self.selection);
+            self.selection_version += 1;
+            self.dirty = true;
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.set_selection(Vec::new());
+        if let Some(d) = &mut self.drag {
+            d.selecting = false;
+        }
+    }
+
+    pub fn selection(&self) -> &[usize] {
+        &self.selection
+    }
+
+    /// The Markdown source of the selected blocks, ready to paste.
+    pub fn selection_markdown(&self) -> String {
+        self.doc.blocks_markdown(&self.selection)
+    }
+
     pub fn pinch_started(&mut self) {
+        if let Some(d) = &self.drag
+            && d.selecting
+        {
+            return; // a second finger mid-selection: ignore it
+        }
         self.drag = None;
         self.fling = 0.0;
         self.pinch = Some(Pinch { zoom0: self.zoom });
@@ -273,6 +381,24 @@ impl Reader {
     /// Called every frame: fling, background re-breaking. Returns true if
     /// the page needs drawing.
     pub fn tick(&mut self, dt: f32) -> bool {
+        self.check_long_press(Instant::now());
+        // Selecting near an edge scrolls the page, carrying the selection.
+        if let Some(d) = &self.drag
+            && d.selecting
+        {
+            let y = d.last.1;
+            let speed = if y < EDGE {
+                -(EDGE - y) * 20.0
+            } else if y > self.view.1 - EDGE {
+                (y - (self.view.1 - EDGE)) * 20.0
+            } else {
+                0.0
+            };
+            if speed != 0.0 {
+                self.scroll_by(speed * dt);
+                self.extend_selection_to(y);
+            }
+        }
         if self.fling.abs() > 5.0 {
             self.scroll_by(self.fling * dt);
             self.fling *= (-dt * 3.0).exp();
@@ -330,6 +456,89 @@ impl Reader {
     }
 }
 
+/// What the file menu is showing.
+struct FileMenu {
+    dir: PathBuf,
+    /// Rows as shown: (kind as in FileEntry, path).
+    rows: Vec<(i32, PathBuf)>,
+    /// Waiting for the user to allow file access in Settings.
+    waiting_for_access: bool,
+    since_check: f32,
+}
+
+pub const SAMPLE_TITLE: &str = "Algebraic topology (sample)";
+
+/// The document to open at start: the file opened last, or the sample.
+pub fn initial_document() -> (String, String) {
+    files::last_file()
+        .and_then(|p| files::read(&p).ok())
+        .unwrap_or_else(|| (SAMPLE.to_string(), SAMPLE_TITLE.into()))
+}
+
+fn has_file_access() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        platform::has_file_access()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
+
+fn refresh_file_menu(ui: &AppWindow, m: &mut FileMenu) {
+    m.rows.clear();
+    let mut entries: Vec<FileEntry> = Vec::new();
+    let mut push = |rows: &mut Vec<(i32, PathBuf)>, kind: i32, name: String, path: PathBuf| {
+        entries.push(FileEntry { name: name.into(), kind });
+        rows.push((kind, path));
+    };
+    push(&mut m.rows, 3, SAMPLE_TITLE.into(), PathBuf::new());
+    ui.set_files_folder(m.dir.to_string_lossy().into_owned().into());
+    m.waiting_for_access = !has_file_access();
+    if m.waiting_for_access {
+        ui.set_files_need_access(true);
+        ui.set_files_note(
+            "To open your own Markdown files, allow TeX Reader to read files on this device. \
+             Android lists this as \"All files access\". The app only reads files you open here."
+                .into(),
+        );
+    } else {
+        ui.set_files_need_access(false);
+        let at_home = cfg!(target_os = "android") && m.dir == files::home_dir();
+        if let Some(parent) = m.dir.parent().filter(|_| !at_home) {
+            push(&mut m.rows, 2, "Up one folder".into(), parent.to_path_buf());
+        }
+        match files::list(&m.dir) {
+            Ok(list) => {
+                let empty = if list.is_empty() { "No folders or Markdown files here." } else { "" };
+                ui.set_files_note(empty.into());
+                for e in list {
+                    push(&mut m.rows, if e.is_dir { 1 } else { 0 }, e.name, e.path);
+                }
+            }
+            Err(e) => ui.set_files_note(format!("Can't read this folder: {e}").into()),
+        }
+    }
+    log::info!(
+        "file menu {} access={} rows={}",
+        m.dir.display(),
+        !m.waiting_for_access,
+        entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join("|")
+    );
+    ui.set_files(ModelRc::new(VecModel::from(entries)));
+}
+
+/// Open a document in the reader and update the chrome to match.
+fn show_document(ui: &AppWindow, reader: &Rc<RefCell<Reader>>, text: String, title: &str) {
+    let mut r = reader.borrow_mut();
+    r.open(text);
+    ui.set_doc_title(title.into());
+    ui.set_panel_open(false);
+    set_toc(ui, &r);
+    log::info!("opened {title}: {} blocks, {} equations", r.doc.blocks.len(), r.doc.equations.len());
+}
+
 /// Wire a window to a reader. Returns the shared state (used by tests and
 /// the headless screenshot mode).
 pub fn connect(ui: &AppWindow, reader: Rc<RefCell<Reader>>) -> slint::Timer {
@@ -373,17 +582,66 @@ pub fn connect(ui: &AppWindow, reader: Rc<RefCell<Reader>>) -> slint::Timer {
         }
     });
     set_toc(ui, &reader.borrow());
+
+    let menu = Rc::new(RefCell::new(FileMenu {
+        dir: files::last_file()
+            .and_then(|p| p.parent().map(PathBuf::from))
+            .unwrap_or_else(files::home_dir),
+        rows: Vec::new(),
+        waiting_for_access: false,
+        since_check: 0.0,
+    }));
+    let m = menu.clone();
     let w = weak.clone();
-    ui.on_send_to_ai(move || {
+    ui.on_open_files(move || {
         if let Some(ui) = w.upgrade() {
-            let n = ui.get_context_text().chars().count();
-            // Prototype: no AI service is called. This is where the request
-            // would go, with the context as the first message.
-            ui.set_panel_note(
-                format!("Not connected to an AI yet. This would send {n} characters as context.")
-                    .into(),
-            );
+            refresh_file_menu(&ui, &mut m.borrow_mut());
+            ui.set_files_open(true);
         }
+    });
+    let m = menu.clone();
+    let w = weak.clone();
+    let r = reader.clone();
+    ui.on_file_selected(move |i| {
+        let Some(ui) = w.upgrade() else { return };
+        let mut m = m.borrow_mut();
+        let Some((kind, path)) = m.rows.get(i as usize).cloned() else { return };
+        match kind {
+            1 | 2 => {
+                m.dir = path;
+                refresh_file_menu(&ui, &mut m);
+            }
+            3 => {
+                show_document(&ui, &r, SAMPLE.to_string(), SAMPLE_TITLE);
+                ui.set_files_open(false);
+            }
+            _ => match files::read(&path) {
+                Ok((text, title)) => {
+                    show_document(&ui, &r, text, &title);
+                    files::remember_last_file(&path);
+                    ui.set_files_open(false);
+                }
+                Err(e) => ui.set_files_note(format!("Can't open {}: {e}", path.display()).into()),
+            },
+        }
+    });
+    ui.on_request_file_access(move || {
+        #[cfg(target_os = "android")]
+        platform::request_file_access();
+    });
+    let r = reader.clone();
+    ui.on_clear_selection(move || r.borrow_mut().clear_selection());
+    let r = reader.clone();
+    let w = weak.clone();
+    ui.on_show_selection_source(move || {
+        let Some(ui) = w.upgrade() else { return };
+        let r = r.borrow();
+        let n = r.selection().len();
+        ui.set_context_text(r.selection_markdown().into());
+        ui.set_panel_note(
+            format!("The Markdown of {n} selected block{}.", if n == 1 { "" } else { "s" }).into(),
+        );
+        ui.set_panel_open(true);
     });
 
     // One timer drives everything: size changes, fling, background
@@ -399,6 +657,17 @@ pub fn connect(ui: &AppWindow, reader: Rc<RefCell<Reader>>) -> slint::Timer {
             let dt = now.duration_since(last).as_secs_f32().min(0.1);
             last = now;
             tick_ui(&ui, &reader, dt);
+            // Back from Settings with access allowed: show the files.
+            let mut m = menu.borrow_mut();
+            if ui.get_files_open() && m.waiting_for_access {
+                m.since_check += dt;
+                if m.since_check > 1.0 {
+                    m.since_check = 0.0;
+                    if has_file_access() {
+                        refresh_file_menu(&ui, &mut m);
+                    }
+                }
+            }
         },
     );
     timer
@@ -410,7 +679,14 @@ pub fn tick_ui(ui: &AppWindow, reader: &Rc<RefCell<Reader>>, dt: f32) {
     let dpr = ui.window().scale_factor();
     r.resize((ui.get_page_width(), ui.get_page_height()), dpr);
     r.set_dark(ui.get_dark());
-    if r.tick(dt) {
+    let version = r.selection_version;
+    let redraw = r.tick(dt);
+    if r.selection_version != version || ui.get_selection_count() as usize != r.selection().len() {
+        ui.set_selection_count(r.selection().len() as i32);
+        ui.set_selection_text(r.selection_markdown().into());
+        ui.set_selection_note("".into());
+    }
+    if redraw {
         let buf = r.draw();
         ui.set_page(slint::Image::from_rgba8(buf));
         ui.set_zoom_text(format!("{:.0}%", r.zoom * 100.0).into());
@@ -448,12 +724,23 @@ fn mark_current_section(ui: &AppWindow, current: Option<usize>) {
 }
 
 fn show_hit(ui: &AppWindow, hit: &Hit) {
-    ui.set_context_text(hit.context().into());
-    let note = match &hit.kind {
-        HitKind::Equation { display: true, .. } => "Tapped a display equation.",
-        HitKind::Equation { .. } => "Tapped an inline equation.",
-        HitKind::Text { .. } => "Tapped text: the whole paragraph's Markdown is the context.",
+    // Plain source, ready to paste: the equation's LaTeX with its
+    // delimiters, or the whole block's Markdown.
+    let (text, note) = match &hit.kind {
+        HitKind::Equation { latex, display: true, .. } => (
+            format!("$${latex}$$"),
+            "A display equation. Long-press to select whole blocks.",
+        ),
+        HitKind::Equation { latex, .. } => (
+            format!("${latex}$"),
+            "An inline equation. Long-press to select whole blocks.",
+        ),
+        HitKind::Text { .. } => (
+            hit.block_markdown.clone(),
+            "This block's Markdown. Long-press to select several blocks.",
+        ),
     };
+    ui.set_context_text(text.into());
     ui.set_panel_note(note.into());
     ui.set_panel_open(true);
 }
@@ -475,8 +762,16 @@ pub fn run(source: String, title: &str) -> Result<(), slint::PlatformError> {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("texreader"),
+    );
+    platform::init(&app);
     slint::android::init(app).expect("Slint Android backend");
-    run(SAMPLE.to_string(), "Algebraic topology (sample)").expect("app");
+    let (text, title) = initial_document();
+    log::info!("starting with {title}");
+    run(text, &title).expect("app");
 }
 
 #[cfg(test)]
@@ -536,6 +831,39 @@ mod tests {
         let last = r.outline.len() - 2;
         r.jump_to_section(last);
         assert!(r.current_section().unwrap() >= last);
+    }
+
+    #[test]
+    fn long_press_selects_blocks_and_copies_their_markdown() {
+        let mut r = Reader::new(SAMPLE.to_string(), (400.0, 700.0), 2.0);
+        // Hold on the chapter heading: nothing happens before the delay.
+        r.pointer_down(30.0, 30.0);
+        assert!(!r.check_long_press(Instant::now()));
+        assert!(r.check_long_press(Instant::now() + LONG_PRESS * 2));
+        assert_eq!(r.selection(), &[0]);
+        // Drag down: every block in between is selected.
+        r.pointer_move(30.0, 200.0);
+        r.pointer_move(30.0, 400.0);
+        assert!(r.pointer_up(30.0, 400.0).is_none(), "ending a selection is not a tap");
+        let last = r.doc.block_at(400.0);
+        assert_eq!(r.selection(), (0..=last).collect::<Vec<_>>().as_slice());
+        // Neighbouring blocks copy as one stretch of the source file.
+        let md = r.selection_markdown();
+        assert!(md.starts_with("# Chapter 3"));
+        let end = r.doc.blocks[last].src.end;
+        assert_eq!(md, r.doc.source[r.doc.blocks[0].src.start..end].trim());
+        // With a selection, a tap toggles a block instead of opening the panel.
+        r.pointer_down(30.0, 30.0);
+        assert!(r.pointer_up(30.0, 30.0).is_none());
+        assert!(!r.selection().contains(&0));
+        let far = r.doc.blocks.len() - 1;
+        r.toggle_block(far);
+        let md = r.selection_markdown();
+        assert!(md.ends_with(r.doc.source[r.doc.blocks[far].src.clone()].trim()));
+        r.clear_selection();
+        assert!(r.selection().is_empty());
+        r.pointer_down(30.0, 30.0);
+        assert!(r.pointer_up(30.0, 30.0).is_some(), "taps open the panel again");
     }
 
     #[test]
