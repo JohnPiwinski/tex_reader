@@ -180,9 +180,23 @@ tap() { "$adb" shell input tap "$(px "$1")" "$(( top + $(px "$2") ))"; sleep 3; 
 row_y() { echo $(( 48 + 73 + 48 * $1 + 24 )); }   # toolbar, menu header, rows of 48
 logrows() { "$adb" logcat -d | grep -a "file menu" | tail -1 | sed 's/.*rows=//' | tr -d '\r'; }
 index_of() { logrows | tr '|' '\n' | grep -n -x -m1 "$1" | cut -d: -f1; }
-"$adb" logcat -c
-tap 74 24
-"$adb" logcat -d | grep -a "file menu" | tail -1 || echo "warning: the file menu didn't open"
+"$adb" shell dumpsys window windows | tr -d '\r' | grep -E "Window #|mFrame|frame=|mAttrs" | grep -A4 "$pkg" | head -12
+# The app's window may start below the status bar: try the folder button
+# at a few heights until the menu says it opened.
+opened=0
+for t in "$top" 63 84 105 118 126 147 168; do
+    "$adb" logcat -c
+    top=$t
+    tap 74 24
+    if "$adb" logcat -d | grep -aq "file menu"; then opened=1; break; fi
+    "$adb" shell input keyevent 4 >/dev/null 2>&1   # back, in case something else opened
+    sleep 1
+    "$adb" shell am start -n "$pkg/android.app.NativeActivity" >/dev/null 2>&1
+    sleep 2
+done
+echo "window top used: $top px (menu opened: $opened)"
+"$adb" logcat -d | grep -a "file menu" | tail -1
+[ "$opened" = 1 ] || echo "warning: the file menu didn't open"
 if i=$(index_of Documents) && [ -n "$i" ]; then
     tap 150 "$(row_y $((i - 1)))"
     "$adb" logcat -d | grep -a "file menu" | tail -1

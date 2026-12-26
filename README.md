@@ -74,7 +74,7 @@ crates/reader-core   the reading view: no UI toolkit, no platform code
   src/layout.rs      Parley paragraphs, zoom/re-break, hit testing
   src/render.rs      tiny-skia drawing of the visible part
   src/theme.rs       light and dark colours
-  src/plain.rs       LaTeX as plain Unicode text (for the contents list)
+  src/plain.rs       LaTeX as plain Unicode text (contents fallback)
   examples/bench.rs  the timings above
   examples/mitex_aliases.rs   finds LaTeX commands the prelude doesn't define
   examples/eqsheet.rs         renders a list of equations to one PNG
