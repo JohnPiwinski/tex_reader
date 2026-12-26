@@ -1182,6 +1182,26 @@ mod tests {
     }
 
     #[test]
+    fn display_math_is_full_size_after_starting_in_a_tiny_window() {
+        // In the browser the window has no size yet when the reader is made,
+        // and gets its real size a moment later. Display equations must
+        // still come out at full size, matching the text.
+        let mut r = Reader::new(SAMPLE.to_string(), (1.0, 1.0), 1.0);
+        r.resize((1450.0, 380.0), 1.31);
+        for _ in 0..200 {
+            r.tick(0.016);
+        }
+        let d = &r.doc;
+        for (i, b) in d.blocks.iter().enumerate() {
+            if let reader_core::markdown::BlockKind::DisplayMath(id) = b.kind {
+                let eq = d.equations[id].typeset.as_ref().unwrap();
+                assert_eq!(b.fit_scale, 1.0, "block {i}");
+                assert!((b.height - eq.height).abs() < 1e-3, "block {i}: {} vs {}", b.height, eq.height);
+            }
+        }
+    }
+
+    #[test]
     fn drag_scrolls_and_is_not_a_tap() {
         let mut r = Reader::new(SAMPLE.to_string(), (400.0, 700.0), 2.0);
         r.pointer_down(100.0, 400.0);

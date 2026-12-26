@@ -129,7 +129,7 @@ Without a display:
 cargo run --release -p reader-app -- --headless out_dir [file.md]
 ```
 
-Tests: `cargo test --release --workspace` (20 tests: display math scaling with the text and wide equations scrolling sideways, contents entries typeset with their math and wrapped, long-press selection and the Markdown it copies, the file menu's listing, the table of contents listing every heading level and jumping exactly even right after a zoom, dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
+Tests: `cargo test --release --workspace` (21 tests: display math scaling with the text, also after starting in a window with no size yet (as in the browser), wide equations scrolling sideways, contents entries typeset with their math and wrapped, long-press selection and the Markdown it copies, the file menu's listing, the table of contents listing every heading level and jumping exactly even right after a zoom, dark-mode equation recolouring, Markdown splitting, symbol renames, equation baselines, lazy zoom matching a full relayout, height estimates staying sane through a long pinch, hit testing for words and inline/display equations, pinch anchoring, drag vs tap).
 
 ## Building for Android
 
