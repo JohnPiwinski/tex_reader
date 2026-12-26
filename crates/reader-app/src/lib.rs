@@ -48,6 +48,11 @@ struct Drag {
     velocity: f32,
     /// A long press turned this drag into a selection.
     selecting: bool,
+    /// The drag scrolls a wide display equation sideways: (block, its
+    /// scroll when the drag started).
+    pan: Option<(usize, f32)>,
+    /// Direction decided once the finger moved past the tap slop.
+    decided: bool,
 }
 
 struct Pinch {
@@ -73,6 +78,8 @@ pub struct Reader {
     pinch: Option<Pinch>,
     /// Fling velocity in logical px per second.
     fling: f32,
+    /// Sideways scroll of wide display equations (block -> layout units).
+    pans: std::collections::HashMap<usize, f32>,
     /// Selected blocks, sorted.
     selection: Vec<usize>,
     /// Selection before the current long-press drag, and where it started.
@@ -106,6 +113,7 @@ impl Reader {
             drag: None,
             pinch: None,
             fling: 0.0,
+            pans: std::collections::HashMap::new(),
             selection: Vec::new(),
             sel_base: Vec::new(),
             sel_anchor: 0,
@@ -126,6 +134,8 @@ impl Reader {
         self.renderer.set_theme(theme);
         self.scroll = 0.0;
         self.toc_key = None;
+        self.pans.clear();
+        self.renderer.clear_pans();
         self.clear_selection();
         self.dirty = true;
     }
@@ -331,7 +341,34 @@ impl Reader {
             moved: 0.0,
             velocity: 0.0,
             selecting: false,
+            pan: None,
+            decided: false,
         });
+    }
+
+    /// The wide display equation under page point y, if any: (block, how
+    /// far it can scroll sideways).
+    fn wide_equation_at(&self, y: f32) -> Option<(usize, f32)> {
+        let doc_y = self.scroll + y / self.zoom;
+        if doc_y < 0.0 || doc_y > self.doc.total_height {
+            return None;
+        }
+        let b = self.doc.block_at(doc_y);
+        let over = self.doc.display_overflow(b);
+        (over > 0.0).then_some((b, over))
+    }
+
+    /// Scroll a wide display equation sideways (layout units).
+    pub fn set_pan(&mut self, block: usize, pan: f32) {
+        let over = self.doc.display_overflow(block);
+        let pan = pan.clamp(0.0, over);
+        self.pans.insert(block, pan);
+        self.renderer.set_pan(block, pan);
+        self.dirty = true;
+    }
+
+    pub fn pan_of(&self, block: usize) -> f32 {
+        self.pans.get(&block).copied().unwrap_or(0.0).min(self.doc.display_overflow(block))
     }
 
     pub fn pointer_move(&mut self, x: f32, y: f32) {
@@ -347,6 +384,27 @@ impl Reader {
             .max(((x - d.start.0).powi(2) + (y - d.start.1).powi(2)).sqrt());
         if d.selecting {
             self.extend_selection_to(y);
+            return;
+        }
+        if d.moved > TAP_SLOP && !d.decided {
+            // Mostly sideways, starting on an equation wider than the
+            // column: this drag scrolls that equation instead of the page.
+            d.decided = true;
+            let (sx, sy) = d.start;
+            if (x - sx).abs() > (y - sy).abs() {
+                let start = sy;
+                if let Some((b, _)) = self.wide_equation_at(start) {
+                    let p = self.pan_of(b);
+                    if let Some(d) = &mut self.drag {
+                        d.pan = Some((b, p));
+                    }
+                }
+            }
+        }
+        let Some(d) = &self.drag else { return };
+        if let Some((b, p0)) = d.pan {
+            let dx = d.start.0 - x;
+            self.set_pan(b, p0 + dx / self.zoom);
         } else if d.moved > TAP_SLOP {
             self.scroll_by(dy);
         }
@@ -367,7 +425,7 @@ impl Reader {
             self.toggle_block(hit.block);
             return None;
         }
-        if d.last_t.elapsed() < Duration::from_millis(80) {
+        if d.pan.is_none() && d.last_t.elapsed() < Duration::from_millis(80) {
             self.fling = d.velocity;
         }
         None
@@ -464,6 +522,19 @@ impl Reader {
 
     /// Wheel / trackpad scroll. With Ctrl held, zoom like a browser.
     pub fn wheel(&mut self, dy: f32, y: f32, control: bool) {
+        self.wheel2d(0.0, dy, y, control)
+    }
+
+    /// Wheel with a sideways part (trackpads, Shift+wheel): over a wide
+    /// display equation, sideways scrolling moves the equation.
+    pub fn wheel2d(&mut self, dx: f32, dy: f32, y: f32, control: bool) {
+        if !control && dx.abs() > dy.abs() {
+            if let Some((b, _)) = self.wide_equation_at(y) {
+                let p = self.pan_of(b);
+                self.set_pan(b, p - dx / self.zoom);
+            }
+            return;
+        }
         if control {
             self.set_zoom(self.zoom * (dy / 300.0).exp(), y);
         } else {
@@ -660,8 +731,8 @@ pub fn connect(ui: &AppWindow, reader: Rc<RefCell<Reader>>) -> slint::Timer {
         }
     });
     let r = reader.clone();
-    ui.on_wheel(move |_dx, dy, y, control| {
-        r.borrow_mut().wheel(dy, y, control);
+    ui.on_wheel(move |dx, dy, y, control| {
+        r.borrow_mut().wheel2d(dx, dy, y, control);
         true
     });
     let r = reader.clone();
@@ -1077,6 +1148,37 @@ mod tests {
         assert!(pics[long].2 > one_line * 1.5, "{} vs {}", pics[long].2, one_line);
         assert!(pics.iter().all(|p| p.1 <= 330.0));
         assert_eq!(escape_list_number("1. Intro"), "1\\. Intro");
+    }
+
+    #[test]
+    fn display_math_grows_with_the_zoom_and_scrolls_sideways_when_wide() {
+        let mut r = Reader::new(SAMPLE.to_string(), (400.0, 700.0), 2.0);
+        let d = &r.doc;
+        let eq_blocks: Vec<usize> = (0..d.blocks.len())
+            .filter(|&i| matches!(d.blocks[i].kind, reader_core::markdown::BlockKind::DisplayMath(_)))
+            .collect();
+        let heights: Vec<f32> = eq_blocks.iter().map(|&i| d.blocks[i].height).collect();
+        r.set_zoom(2.5, 300.0);
+        r.doc.settle();
+        // In layout units a display equation's height never changes, so on
+        // screen it grows exactly with the zoom, like the text.
+        for (k, &i) in eq_blocks.iter().enumerate() {
+            assert_eq!(r.doc.blocks[i].height, heights[k]);
+        }
+        // At 250% some equations are wider than the column and scroll sideways.
+        let wide = *eq_blocks.iter().find(|&&i| r.doc.display_overflow(i) > 0.0).expect("a wide equation");
+        r.scroll = r.doc.top_of(wide);
+        let y = (r.doc.content_origin(wide).1 + 2.0 - r.scroll) * r.zoom;
+        r.pointer_down(300.0, y);
+        for k in 1..=10 {
+            r.pointer_move(300.0 - 20.0 * k as f32, y + 1.0);
+        }
+        assert!(r.pointer_up(100.0, y + 1.0).is_none());
+        let over = r.doc.display_overflow(wide);
+        assert!((r.pan_of(wide) - (200.0 / r.zoom).min(over)).abs() < 1e-3);
+        assert_eq!(r.scroll, r.doc.top_of(wide), "a sideways drag doesn't scroll the page");
+        r.wheel2d(-1000.0, 0.0, y, false);
+        assert_eq!(r.pan_of(wide), over);
     }
 
     #[test]

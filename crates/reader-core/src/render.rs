@@ -28,6 +28,8 @@ pub struct Renderer {
     frame: u64,
     theme: Theme,
     selection: Vec<usize>,
+    /// Sideways scroll of wide display equations: block -> layout units.
+    pans: HashMap<usize, f32>,
     pub stats: FrameStats,
 }
 
@@ -63,6 +65,19 @@ impl Renderer {
 
     /// Switch colours. Layouts are untouched; only cached equation bitmaps
     /// are redrawn (glyph bitmaps are keyed by colour already).
+    /// How far a wide display equation is scrolled sideways (layout units).
+    pub fn set_pan(&mut self, block: usize, pan: f32) {
+        if pan > 0.0 {
+            self.pans.insert(block, pan);
+        } else {
+            self.pans.remove(&block);
+        }
+    }
+
+    pub fn clear_pans(&mut self) {
+        self.pans.clear();
+    }
+
     /// Blocks to draw highlighted (any order).
     pub fn set_selection(&mut self, blocks: &[usize]) {
         self.selection = blocks.to_vec();
@@ -158,9 +173,29 @@ impl Renderer {
                         vp,
                     );
                 } else if let Ok(eq) = &doc.equations[*id].typeset {
-                    let w = eq.width * b.fit_scale;
-                    let x = ox + (avail - w) / 2.0;
-                    self.draw_equation(*id, &eq.page, canvas, x, oy, s * b.fit_scale, vp);
+                    let w = eq.width;
+                    let overflow = doc.display_overflow(i);
+                    if overflow <= 0.0 {
+                        let x = ox + (avail - w) / 2.0;
+                        self.draw_equation(*id, &eq.page, canvas, x, oy, s, vp);
+                    } else {
+                        // Wider than the column: start at the left margin,
+                        // shifted by the reader's sideways scroll, with a
+                        // fade at each edge that has more to see.
+                        let pan = self.pans.get(&i).copied().unwrap_or(0.0).clamp(0.0, overflow);
+                        self.draw_equation(*id, &eq.page, canvas, ox - pan, oy, s, vp);
+                        let (_, py) = to_px(ox, oy);
+                        let h = b.height * s;
+                        let bg = self.theme.background;
+                        let fade = 40.0; // device pixels
+                        if pan > 0.5 {
+                            fade_edge(canvas, 0.0, py, fade, h, bg, true);
+                        }
+                        if pan < overflow - 0.5 {
+                            let cw = canvas.width() as f32;
+                            fade_edge(canvas, cw - fade, py, fade, h, bg, false);
+                        }
+                    }
                 }
             }
             BlockKind::Code => {
@@ -408,6 +443,26 @@ fn paint_of(c: [u8; 4]) -> Paint<'static> {
     p.set_color_rgba8(c[0], c[1], c[2], c[3]);
     p.anti_alias = true;
     p
+}
+
+/// A strip that fades from the page colour at the outer edge to clear,
+/// marking that a wide equation continues past the screen.
+fn fade_edge(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: [u8; 4], left: bool) {
+    let Some(r) = Rect::from_xywh(x, y, w, h) else { return };
+    let solid = Color::from_rgba8(c[0], c[1], c[2], 255);
+    let clear = Color::from_rgba8(c[0], c[1], c[2], 0);
+    let (a, b) = if left { (solid, clear) } else { (clear, solid) };
+    let Some(shader) = tiny_skia::LinearGradient::new(
+        tiny_skia::Point::from_xy(x, y),
+        tiny_skia::Point::from_xy(x + w, y),
+        vec![tiny_skia::GradientStop::new(0.0, a), tiny_skia::GradientStop::new(1.0, b)],
+        tiny_skia::SpreadMode::Pad,
+        Transform::identity(),
+    ) else {
+        return;
+    };
+    let paint = Paint { shader, anti_alias: false, ..Paint::default() };
+    canvas.fill_rect(r, &paint, Transform::identity(), None);
 }
 
 fn fill_rect(canvas: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: [u8; 4]) {

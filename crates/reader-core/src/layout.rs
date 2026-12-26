@@ -346,7 +346,11 @@ impl Document {
                         Ok(eq) => (eq.width, eq.height),
                         Err(_) => (avail, 0.0),
                     };
-                    b.fit_scale = if w > avail { avail / w } else { 1.0 };
+                    // Never shrunk to fit: a display equation grows with the
+                    // zoom like the text, and one wider than the column
+                    // scrolls sideways (see `display_overflow`).
+                    let _ = w;
+                    b.fit_scale = 1.0;
                     if let Some(layout) = &mut b.layout {
                         // Failed equation shown as code text.
                         layout.break_all_lines(Some(avail - 2.0 * CODE_PADDING));
@@ -445,6 +449,20 @@ impl Document {
         if self.stale > 0 {
             let w = self.width;
             self.relayout_all(w);
+        }
+    }
+
+    /// How far a display equation sticks out past the column (layout units;
+    /// 0 for other blocks and for equations that fit). The reader can pan it
+    /// sideways by up to this much.
+    pub fn display_overflow(&self, block: usize) -> f32 {
+        let b = &self.blocks[block];
+        match &b.kind {
+            BlockKind::DisplayMath(id) => match &self.equations[*id].typeset {
+                Ok(eq) => (eq.width - (self.width - b.indent)).max(0.0),
+                Err(_) => 0.0,
+            },
+            _ => 0.0,
         }
     }
 
