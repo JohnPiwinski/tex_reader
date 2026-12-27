@@ -18,7 +18,13 @@ There is no Kotlin, Java, Swift or Objective-C in this repository. The Android e
 |---|---|---|---|
 | ![](docs/screenshots/10-selected-blocks.png) | ![](docs/screenshots/11-selection-source.png) | ![](docs/screenshots/12-file-menu.png) | ![](docs/screenshots/14-contents-with-math.png) |
 
+| A wide table | Scrolled sideways |
+|---|---|
+| ![](docs/screenshots/15-table.png) | ![](docs/screenshots/16-table-scrolled.png) |
+
 **Wide equations.** Display math grows with the zoom exactly like the text. An equation wider than the screen runs past the edge, with a fade on the side that has more, and a sideways drag on it (or a sideways trackpad scroll) moves just that equation.
+
+**Tables.** Pipe tables (GitHub style) are laid out as real tables: columns sized to their contents, the header row bold on a light band, rules above and below the header and between rows, and each column aligned as its delimiter row says (`:--`, `:-:`, `--:`). Cells are typeset like any other text, so math in a cell is real math. When a table is too wide for the screen, its columns share the space and long cells wrap; a column of prose doesn't shrink below about nine words, and if the table still doesn't fit it runs past the edge and scrolls sideways like a wide equation. A tap, long press or copy on a table works on the whole table's Markdown.
 
 **Selecting and copying.** Hold a finger on a block (a paragraph, heading, list item or display equation) for half a second to select it, then drag up or down without lifting to select every block in between; near the top or bottom edge the page scrolls. While anything is selected, a tap adds or removes one block. The bar at the top has **Copy**, which puts the selected blocks' Markdown on the clipboard exactly as it is in the file (neighbouring blocks come out as one stretch of the source, with headings, list markers and `$$` intact), **Source**, which shows that text, and ✕. On the desktop, Ctrl+C copies and Esc clears. A plain tap still shows the source of what you tapped, with a Copy button.
 

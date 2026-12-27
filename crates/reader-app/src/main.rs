@@ -299,6 +299,38 @@ mod headless {
             // Its contents: math in headings is typeset like the page.
             tap(26.0, 24.0);
             frame("14-contents-with-math");
+
+            // Tables: the summary table at the end of the chapter, with
+            // columns sized to the cells and the long cells wrapped.
+            ui.set_toc_open(false);
+            {
+                let mut r = reader.borrow_mut();
+                let d = &r.doc;
+                let t = (0..d.blocks.len())
+                    .rfind(|&i| d.blocks[i].kind == reader_core::markdown::BlockKind::Table)
+                    .expect("a table in chapter 4");
+                let to = (r.doc.top_of(t) - 60.0).max(0.0);
+                let dy = (to - r.scroll) * r.zoom;
+                r.scroll_by(dy);
+            }
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                tick_ui(&ui, &reader, 0.016);
+            }
+            frame("15-table");
+
+            // Wider than the page: a sideways drag scrolls it.
+            {
+                let mut r = reader.borrow_mut();
+                let d = &r.doc;
+                let t = (0..d.blocks.len())
+                    .rfind(|&i| d.blocks[i].kind == reader_core::markdown::BlockKind::Table)
+                    .unwrap();
+                let over = r.doc.display_overflow(t);
+                println!("summary table is {over:.0} units wider than the page");
+                r.set_pan(t, over);
+            }
+            frame("16-table-scrolled");
         }
     }
 

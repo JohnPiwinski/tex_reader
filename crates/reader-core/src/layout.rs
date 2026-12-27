@@ -131,11 +131,114 @@ pub struct Block {
     pub broken_height: f32,
     /// For display math: shrink factor so a too-wide equation fits.
     pub fit_scale: f32,
+    /// For a table: its cells and their positions.
+    pub table: Option<TableLayout>,
 }
 
 impl Block {
+    /// Blocks whose height depends on the column width.
     pub fn is_text(&self) -> bool {
-        self.layout.is_some()
+        self.layout.is_some() || self.table.is_some()
+    }
+}
+
+/// Space around a cell's text, in layout units.
+pub const CELL_PAD_X: f32 = 9.0;
+pub const CELL_PAD_Y: f32 = 5.0;
+
+pub struct TableCell {
+    pub layout: Layout<Brush>,
+    pub text: String,
+    pub inline_eqs: Vec<(usize, usize)>,
+    /// Width of the text on one line, and of its longest word.
+    natural: f32,
+    min: f32,
+}
+
+/// A table laid out at the current column width. Columns get their natural
+/// width when the table fits, otherwise they share the space in proportion
+/// (text wraps); if even the longest words don't fit, the table is wider
+/// than the column and scrolls sideways like a wide equation.
+pub struct TableLayout {
+    pub aligns: Vec<markdown::Align>,
+    pub header_rows: usize,
+    /// rows[r][c]; every row has a cell per column.
+    pub rows: Vec<Vec<TableCell>>,
+    /// Left edge and width of each column, from the table's left edge.
+    pub col_x: Vec<f32>,
+    pub col_w: Vec<f32>,
+    /// Top edge and height of each row, from the table's top.
+    pub row_y: Vec<f32>,
+    pub row_h: Vec<f32>,
+    pub width: f32,
+}
+
+impl TableLayout {
+    fn break_to(&mut self, avail: f32) {
+        let n = self.aligns.len().max(1);
+        let mut nat = vec![0.0f32; n];
+        let mut min = vec![0.0f32; n];
+        for row in &self.rows {
+            for (c, cell) in row.iter().enumerate().take(n) {
+                nat[c] = nat[c].max(cell.natural + 2.0 * CELL_PAD_X);
+                min[c] = min[c].max(cell.min + 2.0 * CELL_PAD_X);
+            }
+        }
+        // A column of prose shouldn't shrink to its longest word: below
+        // about nine words' width it gets very tall. So each column has a
+        // floor of COMFORT (or its natural width, if less); columns share
+        // the space between floor and natural width, and if even the floors
+        // don't fit, the table is wider than the page and scrolls sideways.
+        const COMFORT: f32 = 150.0;
+        let floor: Vec<f32> = nat.iter().zip(&min).map(|(n, m)| n.min(m.max(COMFORT))).collect();
+        let (sum_nat, sum_floor): (f32, f32) = (nat.iter().sum(), floor.iter().sum());
+        self.col_w = if sum_nat <= avail {
+            nat
+        } else if sum_floor < avail && sum_nat > sum_floor {
+            let k = (avail - sum_floor) / (sum_nat - sum_floor);
+            nat.iter().zip(&floor).map(|(n, f)| f + (n - f) * k).collect()
+        } else {
+            floor
+        };
+        let mut x = 0.0;
+        self.col_x.clear();
+        for w in &self.col_w {
+            self.col_x.push(x);
+            x += w;
+        }
+        self.width = x;
+        self.row_y.clear();
+        self.row_h.clear();
+        let mut y = 0.0;
+        for row in &mut self.rows {
+            let mut h = 0.0f32;
+            for (c, cell) in row.iter_mut().enumerate().take(n) {
+                let w = (self.col_w[c] - 2.0 * CELL_PAD_X).max(1.0);
+                cell.layout.break_all_lines(Some(w));
+                let align = match self.aligns.get(c).copied().unwrap_or_default() {
+                    markdown::Align::Left => Alignment::Start,
+                    markdown::Align::Center => Alignment::Center,
+                    markdown::Align::Right => Alignment::End,
+                };
+                cell.layout.set_alignment(align, AlignmentOptions::default());
+                h = h.max(cell.layout.height());
+            }
+            let h = h + 2.0 * CELL_PAD_Y;
+            self.row_y.push(y);
+            self.row_h.push(h);
+            y += h;
+        }
+    }
+
+    pub fn height(&self) -> f32 {
+        self.row_y.last().copied().unwrap_or(0.0) + self.row_h.last().copied().unwrap_or(0.0)
+    }
+
+    /// The cell at a point relative to the table's top-left corner.
+    pub fn cell_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        let r = self.row_y.iter().rposition(|&ry| ry <= y)?;
+        let c = self.col_x.iter().rposition(|&cx| cx <= x)?;
+        (y < self.row_y[r] + self.row_h[r] && x < self.col_x[c] + self.col_w[c]).then_some((r, c))
     }
 }
 
@@ -360,6 +463,11 @@ impl Document {
                     }
                 }
                 BlockKind::Rule => b.height = 1.0,
+                BlockKind::Table => {
+                    let t = b.table.as_mut().unwrap();
+                    t.break_to(avail);
+                    b.height = t.height();
+                }
                 BlockKind::Code => {
                     let layout = b.layout.as_mut().unwrap();
                     layout.break_all_lines(Some(avail - 2.0 * CODE_PADDING));
@@ -457,6 +565,9 @@ impl Document {
     /// sideways by up to this much.
     pub fn display_overflow(&self, block: usize) -> f32 {
         let b = &self.blocks[block];
+        if let Some(t) = &b.table {
+            return (t.width - (self.width - b.indent)).max(0.0);
+        }
         match &b.kind {
             BlockKind::DisplayMath(id) => match &self.equations[*id].typeset {
                 Ok(eq) => (eq.width - (self.width - b.indent)).max(0.0),
@@ -541,6 +652,7 @@ fn shape_blocks(engine: &mut Engine, parsed: &ParsedDoc, equations: &[Equation])
             BlockKind::DisplayMath(_) => (6.0, 6.0),
             BlockKind::Code => (6.0, 6.0),
             BlockKind::Rule => (10.0, 10.0),
+            BlockKind::Table => (8.0, 8.0),
             BlockKind::Paragraph if pb.list_depth > 0 => (3.0, 3.0),
             BlockKind::Paragraph => (5.0, 5.0),
         };
@@ -559,9 +671,54 @@ fn shape_blocks(engine: &mut Engine, parsed: &ParsedDoc, equations: &[Equation])
             broken_width: 0.0,
             broken_height: 0.0,
             fit_scale: 1.0,
+            table: None,
         };
         match &pb.kind {
             BlockKind::Rule => {}
+            BlockKind::Table => {
+                let pt = pb.table.clone().unwrap_or_default();
+                let ncols = pt.aligns.len().max(pt.rows.iter().map(|r| r.len()).max().unwrap_or(0)).max(1);
+                let mut aligns = pt.aligns.clone();
+                aligns.resize(ncols, markdown::Align::Left);
+                let rows = pt
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .map(|(r, row)| {
+                        (0..ncols)
+                            .map(|c| {
+                                let pc = row.get(c).cloned().unwrap_or_default();
+                                let mut spans = pc.spans.clone();
+                                if r < pt.header_rows {
+                                    // Header cells bold, whatever the spans say.
+                                    spans.push(markdown::Span {
+                                        range: 0..pc.text.len(),
+                                        style: InlineStyle { bold: true, ..Default::default() },
+                                    });
+                                }
+                                let (text, spans, inline) =
+                                    substitute_failed_inline(&pc.text, spans, &pc.inline_eqs, equations);
+                                let mut layout = build_layout(engine, &text, &spans, &inline, equations, 1.0);
+                                layout.break_all_lines(None);
+                                let natural = layout.width();
+                                layout.break_all_lines(Some(0.0));
+                                let min = layout.width();
+                                TableCell { layout, text, inline_eqs: inline, natural, min }
+                            })
+                            .collect()
+                    })
+                    .collect();
+                block.table = Some(TableLayout {
+                    aligns,
+                    header_rows: pt.header_rows,
+                    rows,
+                    col_x: Vec::new(),
+                    col_w: Vec::new(),
+                    row_y: Vec::new(),
+                    row_h: Vec::new(),
+                    width: 0.0,
+                });
+            }
             BlockKind::DisplayMath(id) => {
                 if let Err(err) = &equations[*id].typeset {
                     // Show the LaTeX itself, so nothing is lost.
@@ -822,6 +979,37 @@ impl Document {
                 block_markdown,
             });
         }
+        if let Some(t) = &b.table {
+            // A tap in a cell: its equation if on one, else the cell's word;
+            // either way the context is the whole table's Markdown.
+            let (lx, ly) = (x - ox, y - oy);
+            let Some((r, c)) = t.cell_at(lx, ly) else {
+                return Some(Hit { block: i, kind: HitKind::Text { word: None }, block_markdown });
+            };
+            let cell = &t.rows[r][c];
+            let (cx, cy) = (lx - t.col_x[c] - CELL_PAD_X, ly - t.row_y[r] - CELL_PAD_Y);
+            for line in cell.layout.lines() {
+                for item in line.items() {
+                    if let PositionedLayoutItem::InlineBox(ib) = item
+                        && cx >= ib.x - 2.0
+                        && cx <= ib.x + ib.width + 2.0
+                        && cy >= ib.y - 2.0
+                        && cy <= ib.y + ib.height + 2.0
+                    {
+                        let id = ib.id as usize;
+                        let e = &self.equations[id];
+                        return Some(Hit {
+                            block: i,
+                            kind: HitKind::Equation { id, latex: e.latex.clone(), display: false },
+                            block_markdown,
+                        });
+                    }
+                }
+            }
+            let cursor = parley::Cursor::from_point(&cell.layout, cx, cy);
+            let word = word_at(&cell.text, cursor.index());
+            return Some(Hit { block: i, kind: HitKind::Text { word }, block_markdown });
+        }
         let layout = b.layout.as_ref()?;
         let (lx, ly) = (x - ox, y - oy);
         // Inline equations first: a tap anywhere in an equation's box counts.
@@ -1024,4 +1212,58 @@ mod tests {
         assert_eq!(word_at("hello world", 5).as_deref(), Some("hello"));
         assert_eq!(word_at("a, b", 2), None);
     }
+
+    #[test]
+    fn tables_get_aligned_columns_wrap_and_scroll() {
+        let md = "| Space | $H_0$ | $H_1$ |\n|:--|:-:|--:|\n| $S^2$ | $\\mathbb{Z}$ | $0$ |\n| $T^2$ | $\\mathbb{Z}$ | $\\mathbb{Z}^2$ |\n\n\
+| A | B |\n|--|--|\n| a long cell of words that has to wrap when the column is narrow | short |\n";
+        let mut e = Engine::new();
+        let mut d = Document::new(&mut e, md.to_string(), 400.0);
+        d.relayout_all(400.0);
+        let tb: Vec<usize> = (0..d.blocks.len()).filter(|&i| d.blocks[i].kind == BlockKind::Table).collect();
+        assert_eq!(tb.len(), 2);
+        let t = d.blocks[tb[0]].table.as_ref().unwrap();
+        assert_eq!((t.rows.len(), t.col_w.len(), t.header_rows), (3, 3, 1));
+        // Columns sit side by side and every row is as tall as its tallest cell.
+        assert!(t.col_x[1] >= t.col_x[0] + t.col_w[0] - 0.01);
+        assert!(t.rows.iter().all(|r| r.len() == 3));
+        assert!((d.blocks[tb[0]].height - t.height()).abs() < 0.01);
+        assert!(t.width < 400.0, "a small table keeps its natural width");
+        assert_eq!(d.display_overflow(tb[0]), 0.0);
+        // Equations in cells are typeset, at the page's size.
+        let mut boxes = 0;
+        for row in &t.rows {
+            for cell in row {
+                for line in cell.layout.lines() {
+                    boxes += line.items().filter(|it| matches!(it, PositionedLayoutItem::InlineBox(_))).count();
+                }
+            }
+        }
+        assert_eq!(boxes, 8);
+
+        // Narrow: the long cell wraps, the table fits.
+        d.relayout_all(1000.0);
+        let wide_h = d.blocks[tb[1]].height;
+        d.relayout_all(260.0);
+        let t2 = d.blocks[tb[1]].table.as_ref().unwrap();
+        assert!(d.blocks[tb[1]].height > wide_h * 1.5, "long cell wraps");
+        assert!(t2.width <= 260.0 + 0.01);
+        assert_eq!(d.display_overflow(tb[1]), 0.0);
+
+        // Very narrow: longest words don't fit, so the table scrolls.
+        d.relayout_all(60.0);
+        assert!(d.display_overflow(tb[0]) > 0.0);
+
+        // A tap in a cell gives the whole table's Markdown.
+        d.relayout_all(400.0);
+        let (ox, oy) = d.content_origin(tb[0]);
+        let t = d.blocks[tb[0]].table.as_ref().unwrap();
+        let h = d
+            .hit(ox + t.col_x[0] + 12.0, oy + t.row_y[0] + t.row_h[0] / 2.0)
+            .unwrap();
+        assert!(h.block_markdown.starts_with("| Space"));
+        assert!(h.block_markdown.ends_with("$\\mathbb{Z}^2$ |"));
+        assert!(matches!(h.kind, HitKind::Text { word: Some(ref w) } if w == "Space"));
+    }
+
 }

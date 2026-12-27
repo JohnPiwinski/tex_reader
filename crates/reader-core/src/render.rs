@@ -198,6 +198,55 @@ impl Renderer {
                     }
                 }
             }
+            BlockKind::Table => {
+                let t = b.table.as_ref().unwrap();
+                let overflow = doc.display_overflow(i);
+                let pan = self.pans.get(&i).copied().unwrap_or(0.0).clamp(0.0, overflow);
+                let tx = ox - pan;
+                let th = theme_rule(&self.theme);
+                // Rules: heavier at the top, under the header and at the
+                // bottom; light between body rows (no vertical lines).
+                let rule = |canvas: &mut Pixmap, y: f32, heavy: bool| {
+                    let (px, py) = to_px(tx, y);
+                    let h = if heavy { 1.3 } else { 0.7 } * s;
+                    fill_rect(canvas, px, py - h / 2.0, t.width * s, h.max(1.0), if heavy { th.0 } else { th.1 });
+                };
+                if t.header_rows > 0 {
+                    // A faint band behind the header.
+                    let (px, py) = to_px(tx, oy);
+                    let hh: f32 = t.row_h[..t.header_rows.min(t.row_h.len())].iter().sum();
+                    fill_rect(canvas, px, py, t.width * s, hh * s, self.theme.code_background);
+                }
+                rule(canvas, oy, true);
+                for (r, row) in t.rows.iter().enumerate() {
+                    for (c, cell) in row.iter().enumerate() {
+                        self.draw_layout(
+                            doc,
+                            &cell.layout,
+                            canvas,
+                            tx + t.col_x[c] + reader_cell_pad_x(),
+                            oy + t.row_y[r] + reader_cell_pad_y(),
+                            vp,
+                        );
+                    }
+                    let bottom = oy + t.row_y[r] + t.row_h[r];
+                    let last = r + 1 == t.rows.len();
+                    rule(canvas, bottom, last || r + 1 == t.header_rows);
+                }
+                if overflow > 0.0 {
+                    let (_, py) = to_px(ox, oy);
+                    let h = b.height * s;
+                    let bg = self.theme.background;
+                    let fade = 40.0;
+                    if pan > 0.5 {
+                        fade_edge(canvas, 0.0, py, fade, h, bg, true);
+                    }
+                    if pan < overflow - 0.5 {
+                        let cw = canvas.width() as f32;
+                        fade_edge(canvas, cw - fade, py, fade, h, bg, false);
+                    }
+                }
+            }
             BlockKind::Code => {
                 let (px, py) = to_px(ox, oy);
                 fill_rect(
@@ -443,6 +492,19 @@ fn paint_of(c: [u8; 4]) -> Paint<'static> {
     p.set_color_rgba8(c[0], c[1], c[2], c[3]);
     p.anti_alias = true;
     p
+}
+
+fn reader_cell_pad_x() -> f32 {
+    crate::layout::CELL_PAD_X
+}
+
+fn reader_cell_pad_y() -> f32 {
+    crate::layout::CELL_PAD_Y
+}
+
+/// Table rule colours: (heavy, light).
+fn theme_rule(t: &Theme) -> ([u8; 4], [u8; 4]) {
+    (t.marker, t.rule)
 }
 
 /// A strip that fades from the page colour at the outer edge to clear,

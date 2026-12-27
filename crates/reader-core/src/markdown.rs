@@ -31,6 +31,34 @@ pub enum BlockKind {
     Rule,
     /// A display equation; the index is into `ParsedDoc::equations`.
     DisplayMath(usize),
+    /// A pipe table; its cells are in `ParsedBlock::table`.
+    Table,
+}
+
+/// Column alignment from the table's delimiter row (`:--`, `:-:`, `--:`).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// One table cell: inline text like a paragraph's.
+#[derive(Clone, Debug, Default)]
+pub struct ParsedCell {
+    pub text: String,
+    pub spans: Vec<Span>,
+    pub inline_eqs: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ParsedTable {
+    pub aligns: Vec<Align>,
+    /// Rows, header first; rows can have fewer cells than columns.
+    pub rows: Vec<Vec<ParsedCell>>,
+    /// How many of the first rows are header rows (0 or 1).
+    pub header_rows: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +77,8 @@ pub struct ParsedBlock {
     pub spans: Vec<Span>,
     /// (byte offset of the U+FFFC in `text`, equation index).
     pub inline_eqs: Vec<(usize, usize)>,
+    /// For a table: its cells.
+    pub table: Option<ParsedTable>,
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +112,8 @@ struct Builder {
     /// (paragraph, heading, item).
     container_src: Vec<Range<usize>>,
     in_table: bool,
+    /// The table being read, pushed as one block at its end.
+    table: Option<ParsedBlock>,
 }
 
 impl Builder {
@@ -106,6 +138,7 @@ impl Builder {
             text: String::new(),
             spans: Vec::new(),
             inline_eqs: Vec::new(),
+            table: None,
         });
     }
 
@@ -165,6 +198,44 @@ impl Builder {
         }
     }
 
+    /// Inside a table, inline content goes to the open cell.
+    fn start_cell(&mut self, src: Range<usize>) {
+        self.open = Some(ParsedBlock {
+            kind: BlockKind::Paragraph,
+            src,
+            list_depth: 0,
+            quote_depth: 0,
+            marker: None,
+            text: String::new(),
+            spans: Vec::new(),
+            inline_eqs: Vec::new(),
+            table: None,
+        });
+    }
+
+    fn finish_cell(&mut self) {
+        let Some(c) = self.open.take() else { return };
+        // Trim surrounding whitespace, keeping spans and equations in place.
+        let lead = c.text.len() - c.text.trim_start().len();
+        let end = c.text.trim_end().len().max(lead);
+        let text = c.text[lead..end].to_string();
+        let spans = c
+            .spans
+            .into_iter()
+            .filter_map(|mut sp| {
+                sp.range = sp.range.start.saturating_sub(lead).min(text.len())
+                    ..sp.range.end.saturating_sub(lead).min(text.len());
+                (sp.range.start < sp.range.end).then_some(sp)
+            })
+            .collect();
+        let inline_eqs = c.inline_eqs.into_iter().map(|(at, id)| (at - lead, id)).collect();
+        if let Some(t) = self.table.as_mut().and_then(|b| b.table.as_mut())
+            && let Some(row) = t.rows.last_mut()
+        {
+            row.push(ParsedCell { text, spans, inline_eqs });
+        }
+    }
+
     fn push_text(&mut self, text: &str) {
         let style = self.style();
         let b = self.ensure_block();
@@ -193,6 +264,7 @@ pub fn parse(source: &str) -> ParsedDoc {
         pending_marker: None,
         container_src: Vec::new(),
         in_table: false,
+        table: None,
     };
 
     for (event, range) in Parser::new_ext(source, opts).into_offset_iter() {
@@ -241,24 +313,38 @@ pub fn parse(source: &str) -> ParsedDoc {
                     b.pending_marker = Some(marker);
                     b.container_src.push(range);
                 }
-                Tag::Table(_) => {
+                Tag::Table(aligns) => {
                     b.finish_block();
                     b.in_table = true;
+                    let aligns = aligns
+                        .iter()
+                        .map(|a| match a {
+                            pulldown_cmark::Alignment::Center => Align::Center,
+                            pulldown_cmark::Alignment::Right => Align::Right,
+                            _ => Align::Left,
+                        })
+                        .collect();
+                    b.table = Some(ParsedBlock {
+                        kind: BlockKind::Table,
+                        src: range,
+                        list_depth: b.lists.len() as u8,
+                        quote_depth: b.quote_depth,
+                        marker: b.pending_marker.take(),
+                        text: String::new(),
+                        spans: Vec::new(),
+                        inline_eqs: Vec::new(),
+                        table: Some(ParsedTable { aligns, ..Default::default() }),
+                    });
                 }
                 Tag::TableHead | Tag::TableRow => {
-                    b.container_src.push(range.clone());
-                    b.start_block(BlockKind::Paragraph, range);
+                    if let Some(t) = b.table.as_mut().and_then(|t| t.table.as_mut()) {
+                        t.rows.push(Vec::new());
+                    }
                     if matches!(tag, Tag::TableHead) {
                         b.push_style(|s| s.bold = true);
                     }
                 }
-                Tag::TableCell => {
-                    if let Some(open) = &b.open {
-                        if !open.text.is_empty() {
-                            b.push_text("   │   ");
-                        }
-                    }
-                }
+                Tag::TableCell => b.start_cell(range),
                 Tag::Emphasis => b.push_style(|s| s.italic = true),
                 Tag::Strong => b.push_style(|s| s.bold = true),
                 Tag::Strikethrough => b.push_style(|s| s.strike = true),
@@ -290,16 +376,21 @@ pub fn parse(source: &str) -> ParsedDoc {
                     b.pending_marker = None;
                 }
                 TagEnd::Table => {
-                    b.finish_block();
+                    b.finish_cell();
+                    if let Some(t) = b.table.take() {
+                        b.doc.blocks.push(t);
+                    }
                     b.in_table = false;
                 }
                 TagEnd::TableHead | TagEnd::TableRow => {
                     if matches!(tag, TagEnd::TableHead) {
                         b.style_stack.pop();
+                        if let Some(t) = b.table.as_mut().and_then(|t| t.table.as_mut()) {
+                            t.header_rows = t.rows.len();
+                        }
                     }
-                    b.finish_block();
-                    b.container_src.pop();
                 }
+                TagEnd::TableCell => b.finish_cell(),
                 TagEnd::Emphasis
                 | TagEnd::Strong
                 | TagEnd::Strikethrough
@@ -320,6 +411,20 @@ pub fn parse(source: &str) -> ParsedDoc {
                 b.doc.equations.push(ParsedEquation {
                     latex: latex.to_string(),
                     display: false,
+                    src: range,
+                });
+                let block = b.ensure_block();
+                let at = block.text.len();
+                block.text.push(OBJECT_REPLACEMENT);
+                block.inline_eqs.push((at, id));
+            }
+            Event::DisplayMath(latex) if b.in_table => {
+                // `$$...$$` in a cell stays in the cell, typeset in display
+                // style.
+                let id = b.doc.equations.len();
+                b.doc.equations.push(ParsedEquation {
+                    latex: latex.to_string(),
+                    display: true,
                     src: range,
                 });
                 let block = b.ensure_block();
@@ -392,6 +497,27 @@ mod tests {
         assert_eq!(d.blocks[2].text, "after.");
         // Both halves point back at the whole paragraph.
         assert_eq!(d.blocks[0].src, d.blocks[2].src);
+    }
+
+    #[test]
+    fn tables_become_one_block_with_cells() {
+        let md = "Text.\n\n| Space | $H_0$ | $H_1$ |\n|:--|:-:|--:|\n| $S^2$ | $\\mathbb{Z}$ | 0 |\n| **bold** `c` | x |\n\nAfter.";
+        let d = parse(md);
+        let kinds: Vec<_> = d.blocks.iter().map(|b| b.kind.clone()).collect();
+        assert_eq!(kinds, vec![BlockKind::Paragraph, BlockKind::Table, BlockKind::Paragraph]);
+        let b = &d.blocks[1];
+        assert!(md[b.src.clone()].starts_with("| Space"));
+        assert!(md[b.src.clone()].trim_end().ends_with("| x |"));
+        let t = b.table.as_ref().unwrap();
+        assert_eq!(t.aligns, vec![Align::Left, Align::Center, Align::Right]);
+        assert_eq!(t.header_rows, 1);
+        assert_eq!(t.rows.len(), 3);
+        assert_eq!(t.rows[0][0].text, "Space");
+        assert_eq!(t.rows[0][1].inline_eqs.len(), 1);
+        assert_eq!(d.equations[t.rows[1][1].inline_eqs[0].1].latex, "\\mathbb{Z}");
+        assert_eq!(t.rows[2][0].text, "bold c");
+        assert_eq!(t.rows[2].len(), 3, "short rows are padded to the column count");
+        assert_eq!(d.blocks[2].text, "After.");
     }
 
     #[test]

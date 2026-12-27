@@ -45,6 +45,15 @@ $H^\bullet(T^2; \mathbb{Z}) \cong \Lambda_{\mathbb{Z}}[\alpha, \beta]$ with $|\a
 
 $H^\bullet(\mathbb{RP}^n; \mathbb{F}_2) \cong \mathbb{F}_2[\alpha]/(\alpha^{n+1})$ with $|\alpha| = 1$. Comparing cup products shows $\mathbb{RP}^3 \not\simeq \mathbb{RP}^2 \vee S^3$, although the two have the same homology.
 
+#### Summary
+
+| Space | Coefficients | Cohomology ring | Generators | Why |
+|:--|:-:|:--|:-:|:--|
+| $S^n$ | $\mathbb{Z}$ | $\Lambda_{\mathbb{Z}}[x]$ | $\deg x = n$ | Cellular cochains have one cell in degree $n$ and nothing else to multiply. |
+| $T^2$ | $\mathbb{Z}$ | $\Lambda_{\mathbb{Z}}[\alpha, \beta]$ | $\deg\alpha = \deg\beta = 1$ | Künneth formula for $S^1 \times S^1$. |
+| $\mathbb{RP}^n$ | $\mathbb{F}_2$ | $\mathbb{F}_2[\alpha]/(\alpha^{n+1})$ | $\deg\alpha = 1$ | Induction on $n$ with the cell structure and Poincaré duality. |
+| $\mathbb{CP}^n$ | $\mathbb{Z}$ | $\mathbb{Z}[x]/(x^{n+1})$ | $\deg x = 2$ | Same argument, cells in even degrees only. |
+
 ## Exercises
 
 1. Show that $S^2 \vee S^4$ and $\mathbb{CP}^2$ have isomorphic cohomology groups but non-isomorphic cohomology rings.
